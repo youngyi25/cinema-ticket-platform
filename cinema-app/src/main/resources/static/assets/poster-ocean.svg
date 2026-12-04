@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200" role="img" aria-label="深海回响概念海报">
+  <defs>
+    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9f1e8"/>
+      <stop offset=".3" stop-color="#2c8a92"/>
+      <stop offset=".72" stop-color="#0b3d55"/>
+      <stop offset="1" stop-color="#061923"/>
+    </linearGradient>
+    <linearGradient id="ray" x1="0" y1="0" x2=".7" y2="1">
+      <stop offset="0" stop-color="#f5fff8" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#a4dcda" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="1200" fill="url(#deep)"/>
+  <path d="M0 0h360L166 1200H0z" fill="url(#ray)"/>
+  <path d="M285 0h186L358 1200H196z" fill="url(#ray)" opacity=".55"/>
+  <circle cx="602" cy="502" r="194" fill="#eef8e9" opacity=".12"/>
+  <circle cx="602" cy="502" r="154" fill="none" stroke="#e7f6ef" stroke-width="2" opacity=".4"/>
+  <circle cx="602" cy="502" r="201" fill="none" stroke="#e7f6ef" stroke-width="1" opacity=".24"/>
+  <path d="M91 860c121-47 231-40 338 25 112 69 216 73 321 6" fill="none" stroke="#7fc9c7" stroke-width="8" opacity=".38"/>
+  <path d="M53 917c149-63 283-52 405 37 103 75 208 82 315 29" fill="none" stroke="#8fd4cf" stroke-width="3" opacity=".34"/>
+  <path d="M455 1070c-73-49-147-51-222-6 62-4 112 21 159 74 37-42 88-65 153-68-31-28-61-27-90 0z" fill="#092935" opacity=".86"/>
+  <text x="70" y="150" fill="#0c3b44" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="32" font-weight="700" letter-spacing="10">DEEP SEA</text>
+  <text x="70" y="207" fill="#0c3b44" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="60" font-weight="700" letter-spacing="6">ECHO</text>
+  <text x="69" y="1118" fill="#f0fff9" font-family="Microsoft YaHei, sans-serif" font-size="30" font-weight="700" letter-spacing="11">深海回响</text>
+  <text x="72" y="1156" fill="#b9e2dc" font-family="Segoe UI, sans-serif" font-size="15" letter-spacing="5">WHAT WE LEFT BELOW NEVER SLEEPS</text>
+</svg>

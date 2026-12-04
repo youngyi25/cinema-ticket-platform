@@ -1,6 +1,9 @@
 package com.xinghe.cinema.member.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.xinghe.cinema.common.auth.AuthContext;
+import com.xinghe.cinema.common.auth.AuthUser;
 import com.xinghe.cinema.common.exception.BizException;
 import com.xinghe.cinema.member.entity.Coupon;
 import com.xinghe.cinema.member.entity.Member;
@@ -42,9 +45,34 @@ public class MemberService {
         if (member.getStatus() == null) {
             member.setStatus(1);
         }
+        if (member.getUsername() == null || member.getPasswordHash() == null) {
+            throw new BizException("请通过账号服务创建带密码的会员");
+        }
         member.setCreatedAt(LocalDateTime.now());
         memberMapper.insert(member);
         return member;
+    }
+
+    public void assertSelfOrAdmin(Long memberId, AuthUser user) {
+        if (!AuthContext.isAdmin(user) && !user.id().equals(memberId)) {
+            throw new BizException(403, "无权访问该会员");
+        }
+    }
+
+    public List<Member> search(String keyword, int limit) {
+        String kw = keyword == null ? "" : keyword.trim();
+        LambdaQueryWrapper<Member> wrapper = Wrappers.lambdaQuery();
+        if (!kw.isEmpty()) {
+            wrapper.and(w -> w
+                    .like(Member::getUsername, kw)
+                    .or()
+                    .like(Member::getPhone, kw)
+                    .or()
+                    .like(Member::getNickname, kw));
+        }
+        return memberMapper.selectList(wrapper
+                .orderByDesc(Member::getId)
+                .last("LIMIT " + Math.min(Math.max(limit, 1), 200)));
     }
 
     public List<Coupon> listCoupons(Long memberId) {

@@ -97,6 +97,15 @@ public class TicketService {
     public List<Ticket> issue(Long orderId, Long sessionId, List<SeatPrice> seatPrices) {
         List<Ticket> tickets = new ArrayList<>();
         for (SeatPrice sp : seatPrices) {
+            Ticket existing = ticketMapper.findBySessionSeat(sessionId, sp.getSeatId());
+            if (existing != null) {
+                if (orderId.equals(existing.getOrderId())) {
+                    tickets.add(existing);
+                    continue;
+                }
+                throw new BizException("出票失败：座位已被其他订单占用（sessionId=" + sessionId
+                        + ", seatId=" + sp.getSeatId() + "）");
+            }
             Ticket t = new Ticket();
             t.setOrderId(orderId);
             t.setSessionId(sessionId);
@@ -108,7 +117,12 @@ public class TicketService {
             try {
                 ticketMapper.insert(t);
             } catch (DuplicateKeyException e) {
-                throw new BizException("出票失败：座位已被占用（sessionId=" + sessionId
+                Ticket winner = ticketMapper.findBySessionSeat(sessionId, sp.getSeatId());
+                if (winner != null && orderId.equals(winner.getOrderId())) {
+                    tickets.add(winner);
+                    continue;
+                }
+                throw new BizException("出票失败：座位已被其他订单占用（sessionId=" + sessionId
                         + ", seatId=" + sp.getSeatId() + "），订单将退款");
             }
             tickets.add(t);
@@ -137,6 +151,9 @@ public class TicketService {
         int capacity = hall.seatCount();
         List<Integer> offsets = new ArrayList<>(seats.size());
         for (Seat seat : seats) {
+            if (!Integer.valueOf(1).equals(seat.getActive())) {
+                throw new BizException("座位已停用，不可售: " + seat.label());
+            }
             if (!hall.getId().equals(seat.getHallId())) {
                 throw new BizException("座位不属于该影厅: " + seat.getId());
             }

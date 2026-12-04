@@ -44,8 +44,7 @@ public class BitmapRebuildService {
     public RebuildResult rebuildAll() {
         List<Session> sessions = sessionMapper.selectList(Wrappers.<Session>lambdaQuery()
                 .gt(Session::getStartTime, LocalDateTime.now())
-                .eq(Session::getStatus, SessionStatus.ON_SALE.getCode())
-                .eq(Session::getRebuilding, 0));
+                .eq(Session::getStatus, SessionStatus.ON_SALE.getCode()));
 
         Map<Long, List<Integer>> offsetsBySession = new LinkedHashMap<>();
         for (SeatOccRow row : ticketMapper.selectSoldSeatPositions()) {
@@ -58,22 +57,28 @@ public class BitmapRebuildService {
         }
 
         int seatCount = 0;
+        List<Long> failedSessionIds = new ArrayList<>();
         for (Session s : sessions) {
             sessionService.markRebuilding(s.getId(), true);
             try {
                 bitmapRedis.delete(s.getId());
                 List<Integer> offsets = offsetsBySession.getOrDefault(s.getId(), List.of());
                 seatCount += (int) bitmapRedis.markOccupied(s.getId(), offsets);
-            } catch (Exception e) {
-                log.error("重建场次 {} 失败", s.getId(), e);
-            } finally {
                 sessionService.markRebuilding(s.getId(), false);
+            } catch (Exception e) {
+                failedSessionIds.add(s.getId());
+                log.error("重建场次 {} 失败，场次保持停售", s.getId(), e);
             }
         }
-        log.info("bitmap 重建完成：场次 {} 个，座位 {} 个", sessions.size(), seatCount);
-        return new RebuildResult(sessions.size(), seatCount);
+        log.info("bitmap 重建完成：场次 {} 个，座位 {} 个，失败 {} 个",
+                sessions.size(), seatCount, failedSessionIds.size());
+        return new RebuildResult(sessions.size(), seatCount, List.copyOf(failedSessionIds));
     }
 
-    public record RebuildResult(int sessions, int seats) {
+    public record RebuildResult(int sessions, int seats, List<Long> failedSessionIds) {
+
+        public boolean healthy() {
+            return failedSessionIds.isEmpty();
+        }
     }
 }

@@ -27,6 +27,9 @@ public class OrderTimeoutHandler implements DelayMessageHandler {
     @Override
     public void handle(String payload) {
         boolean released = orderService.releaseIfExpired(payload);
+        if (!released && orderService.isWaitingForLockExpiry(payload)) {
+            throw new IllegalStateException("订单尚未到锁座截止时间，稍后重试: " + payload);
+        }
         log.info("延迟消息处理完成 orderNo={} released={}", payload, released);
     }
 }

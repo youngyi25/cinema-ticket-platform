@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200" role="img" aria-label="长安十二时辰概念海报">
+  <defs>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a1712"/>
+      <stop offset=".48" stop-color="#7f2d1d"/>
+      <stop offset=".75" stop-color="#d88339"/>
+      <stop offset="1" stop-color="#28140f"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="1200" fill="url(#dusk)"/>
+  <circle cx="590" cy="405" r="170" fill="#f5ae56" opacity=".82"/>
+  <path d="M0 750h800v450H0z" fill="#190d0b"/>
+  <path d="M0 747h800l-89 54H90z" fill="#f0c27b" opacity=".44"/>
+  <path d="M111 785h166v415H111zM278 670h179v530H278zM458 818h191v382H458z" fill="#25110e"/>
+  <path d="M87 785h214l-32-58H120zM248 670h239l-35-64H285zM429 818h249l-39-62H469z" fill="#321713"/>
+  <path d="M171 931h46v56h-46zM316 823h101v141H316zM513 955h81v93h-81z" fill="#e79a43" opacity=".55"/>
+  <path d="M327 1118h64l-10-125h-44z" fill="#0e0706"/>
+  <path d="M0 1048c157-38 275-18 392 50 122 71 258 66 408 9v93H0z" fill="#100908"/>
+  <text x="65" y="147" fill="#f6dfb7" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="27" letter-spacing="11">TWELVE HOURS</text>
+  <text x="65" y="252" fill="#fff0d0" font-family="Microsoft YaHei, sans-serif" font-size="82" font-weight="700" letter-spacing="9">长安</text>
+  <text x="65" y="341" fill="#fff0d0" font-family="Microsoft YaHei, sans-serif" font-size="60" font-weight="700" letter-spacing="15">十二时辰</text>
+  <text x="68" y="1123" fill="#f4bd72" font-family="Segoe UI, sans-serif" font-size="16" letter-spacing="6">ONE CITY · ONE NIGHT · NO SECOND CHANCE</text>
+</svg>

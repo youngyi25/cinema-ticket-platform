@@ -30,6 +30,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <spring-boot.version>3.2.6</spring-boot.version>
+        <spring-security.version>6.3.1</spring-security.version>
         <mybatis-plus.version>3.5.7</mybatis-plus.version>
         <redisson.version>3.24.3</redisson.version>
         <lombok.version>1.18.32</lombok.version>
@@ -53,6 +54,11 @@
                 <groupId>org.redisson</groupId>
                 <artifactId>redisson</artifactId>
                 <version>${redisson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.security</groupId>
+                <artifactId>spring-security-crypto</artifactId>
+                <version>${spring-security.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.projectlombok</groupId>

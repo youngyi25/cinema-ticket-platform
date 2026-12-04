@@ -5,8 +5,10 @@ import com.xinghe.cinema.cinema.entity.Cinema;
 import com.xinghe.cinema.cinema.entity.Hall;
 import com.xinghe.cinema.cinema.service.CinemaService;
 import com.xinghe.cinema.cinema.service.HallService;
+import com.xinghe.cinema.common.exception.BizException;
 import com.xinghe.cinema.member.entity.Coupon;
 import com.xinghe.cinema.member.entity.Member;
+import com.xinghe.cinema.member.service.MemberAuthService;
 import com.xinghe.cinema.member.service.MemberService;
 import com.xinghe.cinema.movie.entity.Movie;
 import com.xinghe.cinema.movie.service.MovieService;
@@ -21,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -37,11 +40,15 @@ import java.util.Map;
  * 演示数据装配。
  *
  * <p>H2 是内存库，每次启动都会重建表，因此这里用服务层接口造数据 ——
- * 好处是顺带验证了「建厅生成座位」「排片冲突检测」这些真实代码路径。</p>
+ * 好处是顺带验证了「真实座位布局」「排片冲突检测」这些真实代码路径。</p>
  */
 @Slf4j
+@Order(2)
 @Component
 public class DemoDataInitializer implements ApplicationRunner {
+
+    private static final int SESSION_CONFLICT_RETRIES = 48;
+    private static final int SESSION_SHIFT_MINUTES = 5;
 
     private final CinemaService cinemaService;
     private final HallService hallService;
@@ -49,20 +56,26 @@ public class DemoDataInitializer implements ApplicationRunner {
     private final PriceRuleService priceRuleService;
     private final SessionService sessionService;
     private final MemberService memberService;
+    private final MemberAuthService memberAuthService;
     private final RefundPolicyMapper refundPolicyMapper;
 
     @Value("${cinema.demo-data.enabled:true}")
     private boolean enabled;
 
+    @Value("${cinema.bootstrap.user-username:}")
+    private String demoUsername;
+
     public DemoDataInitializer(CinemaService cinemaService, HallService hallService, MovieService movieService,
                                PriceRuleService priceRuleService, SessionService sessionService,
-                               MemberService memberService, RefundPolicyMapper refundPolicyMapper) {
+                               MemberService memberService, MemberAuthService memberAuthService,
+                               RefundPolicyMapper refundPolicyMapper) {
         this.cinemaService = cinemaService;
         this.hallService = hallService;
         this.movieService = movieService;
         this.priceRuleService = priceRuleService;
         this.sessionService = sessionService;
         this.memberService = memberService;
+        this.memberAuthService = memberAuthService;
         this.refundPolicyMapper = refundPolicyMapper;
     }
 
@@ -86,13 +99,23 @@ public class DemoDataInitializer implements ApplicationRunner {
         cinema.setCleanupMinutes(15);
         cinemaService.create(cinema);
 
-        Hall normal = createHall(cinema.getId(), "1号厅", 1, 10, 20);
-        Hall imax = createHall(cinema.getId(), "IMAX厅", 3, 15, 24);
-        Hall couple = createHall(cinema.getId(), "情侣厅", 2, 8, 12);
+        Hall normal = createHall(cinema.getId(), DemoSeatLayoutCatalog.standard());
+        Hall imax = createHall(cinema.getId(), DemoSeatLayoutCatalog.imax());
+        Hall couple = createHall(cinema.getId(), DemoSeatLayoutCatalog.couple());
 
-        Movie m1 = createMovie("流浪地球3", 130, "郭帆");
-        Movie m2 = createMovie("深海回响", 110, "陈思");
-        Movie m3 = createMovie("长安十二时辰", 120, "曹盾");
+        List<Movie> movies = DemoMovieCatalog.ALL.stream()
+                .map(profile -> movieService.create(profile.toMovie()))
+                .toList();
+        Movie m1 = movies.get(0);
+        Movie m2 = movies.get(1);
+        Movie m3 = movies.get(2);
+        Movie m4 = movies.get(3);
+        Movie m5 = movies.get(4);
+        Movie m6 = movies.get(5);
+        Movie m7 = movies.get(6);
+        Movie m8 = movies.get(7);
+        Movie m9 = movies.get(8);
+        Movie m10 = movies.get(9);
 
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         List<Session> sessions = new ArrayList<>();
@@ -101,11 +124,25 @@ public class DemoDataInitializer implements ApplicationRunner {
         sessions.add(createSession(cinema.getId(), imax.getId(), m1.getId(), tomorrow, LocalTime.of(20, 0), "68.00", priceVersion));
         sessions.add(createSession(cinema.getId(), imax.getId(), m3.getId(), tomorrow, LocalTime.of(10, 30), "58.00", priceVersion));
         sessions.add(createSession(cinema.getId(), couple.getId(), m2.getId(), tomorrow, LocalTime.of(16, 0), "52.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), normal.getId(), m4.getId(), tomorrow, LocalTime.of(9, 30), "48.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), imax.getId(), m5.getId(), tomorrow, LocalTime.of(14, 10), "62.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), imax.getId(), m6.getId(), tomorrow, LocalTime.of(16, 40), "58.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), couple.getId(), m7.getId(), tomorrow, LocalTime.of(10, 20), "49.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), couple.getId(), m8.getId(), tomorrow, LocalTime.of(12, 55), "46.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), couple.getId(), m9.getId(), tomorrow, LocalTime.of(18, 20), "52.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), normal.getId(), m10.getId(), tomorrow, LocalTime.of(16, 30), "50.00", priceVersion));
 
-        Member member = new Member();
-        member.setPhone("13800000001");
-        member.setNickname("杨毅");
-        memberService.create(member);
+        LocalDate dayAfterTomorrow = tomorrow.plusDays(1);
+        sessions.add(createSession(cinema.getId(), normal.getId(), m4.getId(), dayAfterTomorrow, LocalTime.of(18, 40), "47.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), imax.getId(), m9.getId(), dayAfterTomorrow, LocalTime.of(19, 20), "66.00", priceVersion));
+        sessions.add(createSession(cinema.getId(), couple.getId(), m5.getId(), dayAfterTomorrow, LocalTime.of(15, 30), "48.00", priceVersion));
+
+        Member member = demoUsername == null || demoUsername.isBlank()
+                ? null : memberAuthService.findByUsername(demoUsername);
+        if (member == null) {
+            log.warn("演示账号尚未创建，跳过优惠券初始化");
+            return;
+        }
 
         Coupon coupon = new Coupon();
         coupon.setMemberId(member.getId());
@@ -118,14 +155,14 @@ public class DemoDataInitializer implements ApplicationRunner {
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cinemaId", cinema.getId());
         info.put("hallIds", List.of(normal.getId(), imax.getId(), couple.getId()));
-        info.put("movieIds", List.of(m1.getId(), m2.getId(), m3.getId()));
+        info.put("movieIds", movies.stream().map(Movie::getId).toList());
         info.put("sessionIds", sessions.stream().map(Session::getId).toList());
         info.put("memberId", member.getId());
         info.put("couponId", coupon.getId());
         info.put("priceVersion", priceVersion);
         log.info("演示数据初始化完成 {}", info);
-        log.info("座位总数：1号厅 {}，IMAX厅 {}，情侣厅 {}",
-                normal.seatCount(), imax.seatCount(), couple.seatCount());
+        log.info("实际座位数：1号厅 {}，IMAX厅 {}，情侣厅 {}",
+                normal.getActualSeatCount(), imax.getActualSeatCount(), couple.getActualSeatCount());
         log.info("快速体验：GET /session/{}/seatmap → POST /order/lock → POST /payment/{{orderNo}}/pay",
                 sessions.get(0).getId());
     }
@@ -189,35 +226,53 @@ public class DemoDataInitializer implements ApplicationRunner {
         refundPolicyMapper.insert(p);
     }
 
-    private Hall createHall(Long cinemaId, String name, int hallType, int rows, int cols) {
+    private Hall createHall(Long cinemaId, DemoSeatLayoutCatalog.Profile profile) {
         HallCreateRequest req = new HallCreateRequest();
         req.setCinemaId(cinemaId);
-        req.setName(name);
-        req.setHallType(hallType);
-        req.setRowCount(rows);
-        req.setColCount(cols);
+        req.setName(profile.hallName());
+        req.setHallType(profile.hallType());
+        req.setRowCount(profile.rowCount());
+        req.setColCount(profile.colCount());
+        switch (profile.hallType()) {
+            case 2 -> {
+                req.setScreenWidthMeters(new BigDecimal("12.00"));
+                req.setScreenHeightMeters(new BigDecimal("6.00"));
+            }
+            case 3 -> {
+                req.setScreenWidthMeters(new BigDecimal("24.00"));
+                req.setScreenHeightMeters(new BigDecimal("12.00"));
+            }
+            default -> {
+                req.setScreenWidthMeters(new BigDecimal("16.00"));
+                req.setScreenHeightMeters(new BigDecimal("7.00"));
+            }
+        }
+        req.setLayout(profile.layout());
         return hallService.createHall(req);
-    }
-
-    private Movie createMovie(String name, int duration, String director) {
-        Movie m = new Movie();
-        m.setName(name);
-        m.setDurationMinutes(duration);
-        m.setDirector(director);
-        m.setActors("—");
-        m.setReleaseDate(LocalDate.now().minusDays(7));
-        return movieService.create(m);
     }
 
     private Session createSession(Long cinemaId, Long hallId, Long movieId, LocalDate date,
                                   LocalTime time, String basePrice, long priceVersion) {
-        CreateSessionRequest req = new CreateSessionRequest();
-        req.setCinemaId(cinemaId);
-        req.setHallId(hallId);
-        req.setMovieId(movieId);
-        req.setStartTime(LocalDateTime.of(date, time));
-        req.setBasePrice(new BigDecimal(basePrice));
-        req.setPriceVersion(priceVersion);
-        return sessionService.create(req);
+        LocalTime candidateTime = time;
+        for (int attempt = 0; attempt <= SESSION_CONFLICT_RETRIES; attempt++) {
+            CreateSessionRequest req = new CreateSessionRequest();
+            req.setCinemaId(cinemaId);
+            req.setHallId(hallId);
+            req.setMovieId(movieId);
+            req.setStartTime(LocalDateTime.of(date, candidateTime));
+            req.setBasePrice(new BigDecimal(basePrice));
+            req.setPriceVersion(priceVersion);
+            try {
+                return sessionService.create(req);
+            } catch (BizException ex) {
+                if (!ex.getMessage().contains("场次时间冲突") || attempt == SESSION_CONFLICT_RETRIES) {
+                    throw ex;
+                }
+                LocalTime next = candidateTime.plusMinutes(SESSION_SHIFT_MINUTES);
+                log.info("演示场次 {} {} 发生冲突，顺延至 {}", movieId, candidateTime, next);
+                candidateTime = next;
+            }
+        }
+        throw new IllegalStateException("演示场次无法找到可用时间");
     }
 }

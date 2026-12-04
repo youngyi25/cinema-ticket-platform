@@ -39,8 +39,12 @@ public interface OrderMapper extends BaseMapper<Order> {
 
     /** 超时释放：10 → 90，且必须已过期（文档 4.2）。 */
     @Update("UPDATE `order` SET status = 90, version = version + 1 " +
-            "WHERE id = #{orderId} AND status = 10 AND lock_expire_at < NOW()")
+            "WHERE id = #{orderId} AND status = 10 AND lock_expire_at <= NOW()")
     int cancelIfExpired(Long orderId);
+
+    @Select("SELECT COUNT(*) FROM `order` " +
+            "WHERE order_no = #{orderNo} AND status = 10 AND lock_expire_at > NOW()")
+    int countWaitingBeforeExpiry(@Param("orderNo") String orderNo);
 
     /** 用户主动取消：10 → 90。 */
     @Update("UPDATE `order` SET status = 90, version = version + 1 WHERE id = #{orderId} AND status = 10")
@@ -72,4 +76,33 @@ public interface OrderMapper extends BaseMapper<Order> {
 
     @Select("SELECT * FROM `order` WHERE order_no LIKE CONCAT('%', #{keyword}, '%') ORDER BY id DESC LIMIT 50")
     List<Order> searchByNo(String keyword);
+
+    @Select("<script>SELECT * FROM `order` WHERE 1 = 1 " +
+            "<if test='status != null'>AND status = #{status} </if>" +
+            "<if test='memberId != null'>AND member_id = #{memberId} </if>" +
+            "<if test='keyword != null and keyword != \"\"'>" +
+            "AND (order_no LIKE CONCAT('%', #{keyword}, '%') " +
+            "OR seat_labels LIKE CONCAT('%', #{keyword}, '%')) </if>" +
+            "ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<Order> adminPage(@Param("status") Integer status,
+                          @Param("memberId") Long memberId,
+                          @Param("keyword") String keyword,
+                          @Param("limit") int limit,
+                          @Param("offset") int offset);
+
+    @Select("<script>SELECT COUNT(*) FROM `order` WHERE 1 = 1 " +
+            "<if test='status != null'>AND status = #{status} </if>" +
+            "<if test='memberId != null'>AND member_id = #{memberId} </if>" +
+            "<if test='keyword != null and keyword != \"\"'>" +
+            "AND (order_no LIKE CONCAT('%', #{keyword}, '%') " +
+            "OR seat_labels LIKE CONCAT('%', #{keyword}, '%')) </if></script>")
+    long adminCount(@Param("status") Integer status,
+                    @Param("memberId") Long memberId,
+                    @Param("keyword") String keyword);
+
+    @Select("SELECT COUNT(*) FROM `order` WHERE status IN (20, 30, 40, 70)")
+    long countPaidOrders();
+
+    @Select("SELECT COALESCE(SUM(pay_amount), 0) FROM `order` WHERE status IN (20, 30, 40, 70)")
+    BigDecimal sumGrossIncome();
 }

@@ -2,7 +2,6 @@ package com.xinghe.cinema.order.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -14,10 +13,10 @@ import java.util.List;
 @Data
 public class LockOrderRequest {
 
-    @NotNull(message = "会员不能为空")
+    /** 兼容旧客户端；服务端始终用登录 Session 覆盖此值。 */
     private Long memberId;
 
-    @NotNull(message = "场次不能为空")
+    @jakarta.validation.constraints.NotNull(message = "场次不能为空")
     private Long sessionId;
 
     @NotEmpty(message = "请选择座位")

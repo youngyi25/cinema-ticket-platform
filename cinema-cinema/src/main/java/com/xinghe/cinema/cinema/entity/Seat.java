@@ -27,6 +27,9 @@ public class Seat {
     /** 价格分区 A/B/C。 */
     private String areaCode;
 
+    /** 1 当前可售 / 0 历史停用；停用座位只用于追溯旧订单与票根。 */
+    private Integer active;
+
     public String label() {
         return rowNo + "排" + colNo + "座";
     }

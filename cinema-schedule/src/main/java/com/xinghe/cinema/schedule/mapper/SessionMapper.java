@@ -24,6 +24,25 @@ public interface SessionMapper extends BaseMapper<Session> {
                                 @Param("newStart") LocalDateTime newStart,
                                 @Param("newEnd") LocalDateTime newEnd);
 
+    /** 编辑场次时排除自身，避免把当前场次误判为冲突。 */
+    @Select("SELECT * FROM `session` " +
+            "WHERE hall_id = #{hallId} AND status != -1 AND id <> #{sessionId} " +
+            "AND start_time < #{newEnd} AND end_time > #{newStart} " +
+            "ORDER BY start_time")
+    List<Session> findConflictsExcluding(@Param("hallId") Long hallId,
+                                         @Param("sessionId") Long sessionId,
+                                         @Param("newStart") LocalDateTime newStart,
+                                         @Param("newEnd") LocalDateTime newEnd);
+
+    @Select("SELECT id FROM `session` WHERE id = #{sessionId} FOR UPDATE")
+    Long lockById(Long sessionId);
+
+    @Select("SELECT " +
+            "(SELECT COUNT(*) FROM `order` WHERE session_id = #{sessionId}) + " +
+            "(SELECT COUNT(*) FROM order_item WHERE session_id = #{sessionId}) + " +
+            "(SELECT COUNT(*) FROM ticket WHERE session_id = #{sessionId})")
+    long countOrderReferences(Long sessionId);
+
     /** 指定时间之后同影厅的有效场次，用于批量导入批内自检。 */
     @Select("SELECT * FROM `session` " +
             "WHERE hall_id = #{hallId} AND status != -1 AND start_time >= #{from} " +
@@ -36,4 +55,8 @@ public interface SessionMapper extends BaseMapper<Session> {
     @Select("SELECT * FROM `session` WHERE movie_id = #{movieId} AND start_time >= #{from} " +
             "AND status = 1 ORDER BY start_time")
     List<Session> listSellableByMovie(@Param("movieId") Long movieId, @Param("from") LocalDateTime from);
+
+    @Select("SELECT COUNT(*) FROM `session` WHERE start_time >= #{from} AND start_time < #{to} " +
+            "AND status != -1")
+    long countBetween(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 }

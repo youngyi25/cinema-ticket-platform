@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200" role="img" aria-label="流浪地球概念海报">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#071720"/>
+      <stop offset=".55" stop-color="#123746"/>
+      <stop offset="1" stop-color="#b34a2c"/>
+    </linearGradient>
+    <radialGradient id="planet" cx=".34" cy=".28" r=".72">
+      <stop offset="0" stop-color="#f7c27c"/>
+      <stop offset=".45" stop-color="#d46a3d"/>
+      <stop offset="1" stop-color="#4b1717"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="1200" fill="url(#sky)"/>
+  <circle cx="575" cy="365" r="218" fill="url(#planet)"/>
+  <path d="M190 540C394 415 647 475 760 675" fill="none" stroke="#f5d6a0" stroke-width="9" opacity=".68"/>
+  <path d="M112 602C329 454 650 507 790 750" fill="none" stroke="#f5d6a0" stroke-width="3" opacity=".48"/>
+  <path d="M0 880 230 731l177 97 156-74 237 193v253H0z" fill="#0a1117"/>
+  <path d="M311 831h145l45 369H265z" fill="#d8d3c5" opacity=".9"/>
+  <path d="m383 859 38 23v118l-38 33-38-33V882z" fill="#101b22"/>
+  <circle cx="383" cy="944" r="13" fill="#f3a54a"/>
+  <path d="M72 1075h656" stroke="#ef8b52" stroke-width="2" opacity=".65"/>
+  <text x="72" y="170" fill="#f7eee4" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="42" font-weight="700" letter-spacing="8">THE WANDERING</text>
+  <text x="72" y="222" fill="#f7eee4" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="42" font-weight="700" letter-spacing="16">EARTH</text>
+  <text x="72" y="1128" fill="#fff4e7" font-family="Microsoft YaHei, sans-serif" font-size="26" font-weight="700" letter-spacing="10">流浪地球 · 星际归途</text>
+</svg>

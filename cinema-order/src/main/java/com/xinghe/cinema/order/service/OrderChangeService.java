@@ -14,8 +14,10 @@ import com.xinghe.cinema.order.dto.ChangeRequest;
 import com.xinghe.cinema.order.dto.ChangeResult;
 import com.xinghe.cinema.order.entity.ChangeRecord;
 import com.xinghe.cinema.order.entity.Order;
+import com.xinghe.cinema.order.entity.RefundRecord;
 import com.xinghe.cinema.order.mapper.ChangeRecordMapper;
 import com.xinghe.cinema.order.mapper.OrderMapper;
+import com.xinghe.cinema.order.mapper.RefundRecordMapper;
 import com.xinghe.cinema.order.props.OrderProperties;
 import com.xinghe.cinema.order.support.SeatSupport;
 import com.xinghe.cinema.payment.service.RefundService;
@@ -24,6 +26,7 @@ import com.xinghe.cinema.schedule.service.PricingService;
 import com.xinghe.cinema.schedule.service.SessionService;
 import com.xinghe.cinema.ticket.service.TicketService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -35,6 +38,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 改签（文档 6.2）：先占后放。
@@ -64,13 +68,16 @@ public class OrderChangeService {
     private final DelayMessagePublisher delayPublisher;
     private final RefundService paymentRefundService;
     private final OrderProperties properties;
+    private final RefundRecordMapper refundRecordMapper;
+    private final SeatReleaseTaskService seatReleaseTaskService;
 
     public OrderChangeService(OrderMapper orderMapper, ChangeRecordMapper changeRecordMapper,
                               SessionService sessionService, HallService hallService,
                               SeatQueryService seatQueryService, PricingService pricingService,
                               TicketService ticketService, OrderChangeTxService txService,
                               DelayMessagePublisher delayPublisher, RefundService paymentRefundService,
-                              OrderProperties properties) {
+                              OrderProperties properties, RefundRecordMapper refundRecordMapper,
+                              SeatReleaseTaskService seatReleaseTaskService) {
         this.orderMapper = orderMapper;
         this.changeRecordMapper = changeRecordMapper;
         this.sessionService = sessionService;
@@ -82,6 +89,8 @@ public class OrderChangeService {
         this.delayPublisher = delayPublisher;
         this.paymentRefundService = paymentRefundService;
         this.properties = properties;
+        this.refundRecordMapper = refundRecordMapper;
+        this.seatReleaseTaskService = seatReleaseTaskService;
     }
 
     public ChangeResult change(ChangeRequest req) {
@@ -120,28 +129,23 @@ public class OrderChangeService {
         // 先占
         ticketService.lockSeats(newSession.getId(), newHall.getId(), newSeatIds);
 
+        ChangeRecord rec;
         try {
             if (diff.signum() > 0) {
                 return createPendingPay(order, newSession, newSeats, diff, oldSeatIds);
             }
-            ChangeRecord rec = txService.applyImmediately(order, newSession, newSeats, priceBySeat,
+            rec = txService.applyImmediately(order, newSession, newSeats, priceBySeat,
                     newTotal, diff, oldSeatIds);
-            releaseOldSeats(oldSession, oldSeatIds, rec);
-            if (diff.signum() < 0) {
-                // 需退款：改签立即生效，退款异步处理
-                paymentRefundService.refund(order.getId(), order.getOrderNo(), diff.negate(),
-                        BigDecimal.ZERO, "改签差价退款");
-            }
-            return result(order.getOrderNo(), rec, diff, false, "改签成功");
         } catch (RuntimeException e) {
-            // 补偿：释放新座位
-            try {
-                ticketService.releaseSeats(newSession.getId(), newHall.getId(), newSeatIds);
-            } catch (Exception ex) {
-                log.error("改签失败补偿释放新座位失败 sessionId={} seats={}", newSession.getId(), newSeatIds, ex);
-            }
+            releaseNewSeatsAfterFailure(newSession, newSeatIds, e);
             throw e;
         }
+
+        releaseOldSeats(oldSession, oldSeatIds, rec);
+        if (diff.signum() < 0) {
+            refundChangeDifference(order, rec, diff.negate());
+        }
+        return result(order.getOrderNo(), rec, diff, false, "改签成功");
     }
 
     private ChangeResult createPendingPay(Order order, Session newSession, List<Seat> newSeats,
@@ -187,15 +191,28 @@ public class OrderChangeService {
         if (rec == null || !Objects.equals(rec.getStatus(), ChangeStatus.PENDING_PAY.getCode())) {
             return;
         }
+        if (rec.getPayExpireAt() != null && rec.getPayExpireAt().isAfter(LocalDateTime.now())) {
+            log.warn("改签补款尚未超时，忽略回滚 changeId={} expireAt={}", changeId, rec.getPayExpireAt());
+            return;
+        }
+        if (!txService.rollback(rec)) {
+            log.info("改签记录已被支付或其他回滚流程处理，跳过释放新座位 changeId={}", changeId);
+            return;
+        }
+        Session newSession = null;
         try {
-            Session newSession = sessionService.getRequired(rec.getNewSessionId());
+            newSession = sessionService.getRequired(rec.getNewSessionId());
             ticketService.releaseSeats(newSession.getId(), newSession.getHallId(),
                     SeatSupport.parseIds(rec.getNewSeatIds()));
-            txService.rollback(rec);
-            log.info("改签补款超时，已回滚 changeId={}", changeId);
         } catch (Exception e) {
-            log.error("改签回滚失败 changeId={}", changeId, e);
+            if (newSession != null) {
+                seatReleaseTaskService.enqueue(SeatReleaseTaskService.SOURCE_CHANGE_ROLLBACK,
+                        rec.getId(), rec.getOrderNo(), newSession.getId(), newSession.getHallId(),
+                        SeatSupport.parseIds(rec.getNewSeatIds()), e.getMessage());
+            }
+            log.error("改签回滚释放新座位失败，已登记补偿 changeId={}", changeId, e);
         }
+        log.info("改签补款超时，已回滚 changeId={}", changeId);
     }
 
     /**
@@ -207,6 +224,60 @@ public class OrderChangeService {
             changeRecordMapper.markOldReleased(rec.getId());
         } catch (Exception e) {
             log.error("释放旧座位失败 orderNo={} seats={}，等待补偿", rec.getOrderNo(), oldSeatIds, e);
+            seatReleaseTaskService.enqueue(SeatReleaseTaskService.SOURCE_CHANGE, rec.getId(),
+                    rec.getOrderNo(), oldSession.getId(), oldSession.getHallId(), oldSeatIds, e.getMessage());
+        }
+    }
+
+    private void releaseNewSeatsAfterFailure(Session newSession, List<Long> newSeatIds, RuntimeException cause) {
+        try {
+            ticketService.releaseSeats(newSession.getId(), newSession.getHallId(), newSeatIds);
+        } catch (Exception e) {
+            long sourceId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+            seatReleaseTaskService.enqueue(SeatReleaseTaskService.SOURCE_CHANGE_ROLLBACK,
+                    sourceId, "CHANGE-FAIL-" + sourceId, newSession.getId(), newSession.getHallId(),
+                    newSeatIds, e.getMessage());
+            log.error("改签失败补偿释放新座位失败 sessionId={} seats={}",
+                    newSession.getId(), newSeatIds, e);
+        }
+    }
+
+    private void refundChangeDifference(Order order, ChangeRecord rec, BigDecimal amount) {
+        String bizKey = "CHANGE_DIFF_REFUND:" + rec.getId();
+        RefundRecord record = refundRecordMapper.findByBizKey(bizKey);
+        if (record == null) {
+            record = new RefundRecord();
+            record.setOrderId(order.getId());
+            record.setOrderNo(order.getOrderNo());
+            record.setApplyAmount(amount);
+            record.setFeeRate(BigDecimal.ZERO);
+            record.setFee(BigDecimal.ZERO);
+            record.setRefundAmount(amount);
+            record.setReason("改签差价退款");
+            record.setBizKey(bizKey);
+            record.setStatus(0);
+            record.setCreatedAt(LocalDateTime.now());
+            try {
+                refundRecordMapper.insert(record);
+            } catch (DuplicateKeyException e) {
+                record = refundRecordMapper.findByBizKey(bizKey);
+                if (record == null) {
+                    throw e;
+                }
+            }
+        }
+        try {
+            paymentRefundService.refund(order.getId(), order.getOrderNo(), record.getRefundAmount(),
+                    record.getFee(), record.getReason(), bizKey);
+            if (record.getStatus() == null || record.getStatus() != 1) {
+                record.setStatus(1);
+                refundRecordMapper.updateStatus(record);
+            }
+        } catch (RuntimeException e) {
+            record.setStatus(2);
+            refundRecordMapper.updateStatus(record);
+            log.error("改签差价退款失败，保留退款单等待补偿 orderNo={} changeId={}",
+                    order.getOrderNo(), rec.getId(), e);
         }
     }
 
@@ -231,6 +302,14 @@ public class OrderChangeService {
     public List<ChangeRecord> listByOrder(Long orderId) {
         return changeRecordMapper.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers
                 .<ChangeRecord>lambdaQuery().eq(ChangeRecord::getOrderId, orderId).orderByDesc(ChangeRecord::getId));
+    }
+
+    public ChangeRecord getRequiredChange(Long changeId) {
+        ChangeRecord record = changeRecordMapper.findById(changeId);
+        if (record == null) {
+            throw new BizException("改签记录不存在: " + changeId);
+        }
+        return record;
     }
 
     private Map<Long, BigDecimal> priceBySeat(Session session, Hall hall, List<Seat> seats) {

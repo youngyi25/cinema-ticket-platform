@@ -71,6 +71,7 @@ public class OrderService {
     private final DelayMessagePublisher delayPublisher;
     private final OrderProperties properties;
     private final OrderStateMachine stateMachine;
+    private final SeatReleaseTaskService seatReleaseTaskService;
     private final StringRedisTemplate redis;
 
     public OrderService(OrderMapper orderMapper, OrderItemMapper orderItemMapper, SessionService sessionService,
@@ -78,7 +79,8 @@ public class OrderService {
                         SeatQueryService seatQueryService, TicketService ticketService, PricingService pricingService,
                         MemberService memberService, PaymentService paymentService,
                         DelayMessagePublisher delayPublisher, OrderProperties properties,
-                        OrderStateMachine stateMachine, StringRedisTemplate redis) {
+                        OrderStateMachine stateMachine, SeatReleaseTaskService seatReleaseTaskService,
+                        StringRedisTemplate redis) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.sessionService = sessionService;
@@ -93,6 +95,7 @@ public class OrderService {
         this.delayPublisher = delayPublisher;
         this.properties = properties;
         this.stateMachine = stateMachine;
+        this.seatReleaseTaskService = seatReleaseTaskService;
         this.redis = redis;
     }
 
@@ -171,7 +174,8 @@ public class OrderService {
 
         // 原子锁座：失败直接抛出，什么都没写
         ticketService.lockSeats(session.getId(), hall.getId(), seatIds);
-        registerReleaseOnRollback(session.getId(), hall.getId(), seatIds);
+        long rollbackSourceId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        registerReleaseOnRollback(rollbackSourceId, session.getId(), hall.getId(), seatIds);
 
         Order order = new Order();
         order.setOrderNo(genOrderNo());
@@ -194,11 +198,11 @@ public class OrderService {
             orderItemMapper.insert(item);
         }
         memberService.markCouponUsed(req.getCouponId(), order.getId());
-        paymentService.createForOrder(order.getId(), order.getOrderNo(), payAmount);
+        paymentService.createForOrder(order.getId(), order.getMemberId(), order.getOrderNo(), payAmount);
 
         // 主通道：延迟消息准时释放（文档 4.1）
         delayPublisher.publish(CinemaConstants.TOPIC_ORDER_TIMEOUT, order.getOrderNo(),
-                Duration.ofMinutes(properties.getLockTimeoutMinutes()));
+                Duration.ofMinutes(properties.getLockTimeoutMinutes()).plusSeconds(1));
 
         OrderVO vo = OrderVO.of(order);
         vo.setItems(items);
@@ -206,7 +210,7 @@ public class OrderService {
     }
 
     /** 事务回滚时释放已锁座位，避免「位锁了、单没落」。 */
-    private void registerReleaseOnRollback(Long sessionId, Long hallId, List<Long> seatIds) {
+    private void registerReleaseOnRollback(long sourceId, Long sessionId, Long hallId, List<Long> seatIds) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
         }
@@ -218,7 +222,10 @@ public class OrderService {
                         ticketService.releaseSeats(sessionId, hallId, seatIds);
                         log.warn("订单事务回滚，已释放座位 sessionId={} seats={}", sessionId, seatIds);
                     } catch (Exception e) {
-                        log.error("回滚释放座位失败，等待补偿 sessionId={} seats={}", sessionId, seatIds, e);
+                        seatReleaseTaskService.enqueue(SeatReleaseTaskService.SOURCE_LOCK_ROLLBACK,
+                                sourceId, "LOCK-" + sourceId, sessionId, hallId, seatIds, e.getMessage());
+                        log.error("回滚释放座位失败，已登记补偿 sourceId={} sessionId={} seats={}",
+                                sourceId, sessionId, seatIds, e);
                     }
                 }
             }
@@ -263,12 +270,21 @@ public class OrderService {
         return order != null && releaseIfExpired(order);
     }
 
+    public boolean isWaitingForLockExpiry(String orderNo) {
+        return orderMapper.countWaitingBeforeExpiry(orderNo) > 0;
+    }
+
     public void releaseSeatsQuietly(Order order) {
+        Session session = null;
         try {
-            Session session = sessionService.getRequired(order.getSessionId());
+            session = sessionService.getRequired(order.getSessionId());
             ticketService.releaseSeats(session.getId(), session.getHallId(), seatIdsOf(order));
         } catch (Exception e) {
-            log.error("释放座位失败 orderNo={}，等待对账补偿", order.getOrderNo(), e);
+            if (session != null) {
+                seatReleaseTaskService.enqueue(SeatReleaseTaskService.SOURCE_ORDER, order.getId(),
+                        order.getOrderNo(), session.getId(), session.getHallId(), seatIdsOf(order), e.getMessage());
+            }
+            log.error("释放座位失败 orderNo={}，已登记补偿", order.getOrderNo(), e);
         }
     }
 

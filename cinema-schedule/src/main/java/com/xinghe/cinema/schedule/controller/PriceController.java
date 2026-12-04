@@ -2,6 +2,7 @@ package com.xinghe.cinema.schedule.controller;
 
 import com.xinghe.cinema.cinema.entity.Hall;
 import com.xinghe.cinema.cinema.service.HallService;
+import com.xinghe.cinema.common.auth.RequireRole;
 import com.xinghe.cinema.common.result.Result;
 import com.xinghe.cinema.schedule.entity.PriceRule;
 import com.xinghe.cinema.schedule.entity.Session;
@@ -41,6 +42,7 @@ public class PriceController {
 
     /** 新建价格版本（调价）。 */
     @PostMapping("/rule/version")
+    @RequireRole("ADMIN")
     public Result<Long> createVersion(@RequestBody List<PriceRule> rules) {
         return Result.ok(priceRuleService.createVersion(rules));
     }

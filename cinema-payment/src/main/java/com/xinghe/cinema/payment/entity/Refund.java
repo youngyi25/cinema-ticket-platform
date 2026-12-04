@@ -32,6 +32,9 @@ public class Refund {
 
     private String reason;
 
+    /** Stable business key used to make refund retries idempotent. */
+    private String bizKey;
+
     /** 0 处理中 / 1 退款成功 / 2 退款失败。 */
     private Integer status;
 

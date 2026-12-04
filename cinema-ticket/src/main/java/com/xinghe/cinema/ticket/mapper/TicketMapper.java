@@ -5,6 +5,7 @@ import com.xinghe.cinema.ticket.dto.SeatOccRow;
 import com.xinghe.cinema.ticket.entity.Ticket;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
@@ -17,6 +18,9 @@ public interface TicketMapper extends BaseMapper<Ticket> {
 
     @Select("SELECT seat_id FROM ticket WHERE session_id = #{sessionId}")
     List<Long> listSoldSeatIds(Long sessionId);
+
+    @Select("SELECT * FROM ticket WHERE session_id = #{sessionId} AND seat_id = #{seatId} LIMIT 1")
+    Ticket findBySessionSeat(@Param("sessionId") Long sessionId, @Param("seatId") Long seatId);
 
     /** 是否有其他订单已占到该座位（防误释放）。 */
     @Select("SELECT COUNT(*) FROM ticket WHERE session_id = #{sessionId} AND seat_id = #{seatId}")

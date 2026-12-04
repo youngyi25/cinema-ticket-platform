@@ -1,0 +1,1670 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Seat Rush Lab · 并发抢座实验台</title>
+  <style>
+    :root {
+      --bg: #0d1218;
+      --bg-raised: #131a22;
+      --bg-soft: #18212b;
+      --line: #273340;
+      --line-strong: #3a4b5c;
+      --text: #edf2f5;
+      --muted: #8e9bab;
+      --faint: #5f6c7a;
+      --orange: #ff7a45;
+      --orange-soft: #3a241d;
+      --teal: #2fc7b3;
+      --teal-soft: #163430;
+      --red: #ef5b67;
+      --red-soft: #351b20;
+      --yellow: #f1c35d;
+      --yellow-soft: #342d1a;
+      --white: #ffffff;
+      --radius: 8px;
+      --font: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--bg); }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      color: var(--text);
+      background: var(--bg);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.5;
+      letter-spacing: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font: inherit; letter-spacing: 0; }
+    button { color: inherit; }
+    button:disabled { cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--yellow);
+      outline-offset: 2px;
+    }
+    svg { display: block; }
+    .icon {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 64px;
+      padding: 10px clamp(16px, 3vw, 34px);
+      background: #0b1015;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .brand-mark {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      flex: none;
+      color: #18120e;
+      background: var(--orange);
+      border-radius: 7px;
+    }
+    .brand-copy { min-width: 0; }
+    .brand-copy strong {
+      display: block;
+      font-family: var(--mono);
+      font-size: 14px;
+      line-height: 1.2;
+    }
+    .brand-copy span {
+      display: block;
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .connection {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 32px;
+      padding: 5px 9px;
+      color: var(--muted);
+      background: var(--bg-raised);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      background: var(--faint);
+      border-radius: 50%;
+    }
+    .status-dot.online { background: var(--teal); box-shadow: 0 0 0 3px rgba(47, 199, 179, 0.1); }
+    .status-dot.running { background: var(--yellow); animation: dot-pulse 1s ease-in-out infinite; }
+    .status-dot.failed { background: var(--red); }
+
+    @keyframes dot-pulse {
+      50% { opacity: 0.35; }
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 350px minmax(0, 1fr);
+      gap: 18px;
+      width: min(100%, 1540px);
+      padding: 20px clamp(14px, 3vw, 34px) 54px;
+      margin: 0 auto;
+    }
+    .control-column,
+    .stage-column {
+      min-width: 0;
+    }
+    .control-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .panel {
+      min-width: 0;
+      background: var(--bg-raised);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+    .panel-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 15px 16px 13px;
+      border-bottom: 1px solid var(--line);
+    }
+    .panel-kicker {
+      margin: 0 0 3px;
+      color: var(--orange);
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .panel-head h2 {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.25;
+    }
+    .panel-body { padding: 16px; }
+    .compact-button,
+    .primary-button,
+    .secondary-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 36px;
+      padding: 7px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .compact-button {
+      min-height: 30px;
+      padding: 4px 9px;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid var(--line);
+      font-size: 10px;
+    }
+    .compact-button:hover { color: var(--text); border-color: var(--line-strong); }
+    .primary-button {
+      color: #1b120d;
+      background: var(--orange);
+      border: 1px solid var(--orange);
+    }
+    .primary-button:hover { background: #ff8b5d; }
+    .primary-button:disabled {
+      color: #756a64;
+      background: #342821;
+      border-color: #4a3529;
+    }
+    .secondary-button {
+      color: var(--text);
+      background: var(--bg-soft);
+      border: 1px solid var(--line-strong);
+    }
+    .secondary-button:hover { border-color: #61778b; }
+    .secondary-button:disabled { color: var(--faint); border-color: var(--line); }
+    .wide { width: 100%; }
+
+    .field {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .field:last-child { margin-bottom: 0; }
+    .field > span {
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .field input,
+    .field select {
+      width: 100%;
+      min-height: 38px;
+      padding: 8px 10px;
+      color: var(--text);
+      background: #0f151c;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+    .field input::placeholder { color: #596675; }
+    .field select { cursor: pointer; }
+    .field-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+    }
+    .form-note {
+      min-height: 18px;
+      margin: 9px 0 0;
+      color: var(--red);
+      font-size: 11px;
+    }
+    .login-summary {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px;
+      margin-bottom: 14px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+    .login-summary.visible { display: flex; }
+    .login-summary strong {
+      display: block;
+      font-size: 12px;
+    }
+    .login-summary span {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .user-badge {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      flex: none;
+      color: var(--teal);
+      background: var(--teal-soft);
+      border: 1px solid #24534c;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .seat-section {
+      padding-top: 14px;
+      margin-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .section-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .section-label strong { font-size: 11px; }
+    .section-label span {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .screen-line {
+      width: 72%;
+      height: 4px;
+      margin: 8px auto 13px;
+      background: #b9c2c9;
+      border-radius: 50%;
+      box-shadow: 0 5px 15px rgba(220, 231, 236, 0.1);
+    }
+    .seat-map {
+      display: grid;
+      gap: 4px;
+      width: 100%;
+      max-height: 300px;
+      padding: 4px 2px 8px;
+      overflow: auto;
+    }
+    .seat-row {
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 5px;
+      align-items: center;
+    }
+    .row-label {
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 8px;
+      text-align: right;
+    }
+    .seat-row-grid {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(8px, 1fr));
+      gap: 3px;
+    }
+    .seat {
+      width: 100%;
+      min-height: 13px;
+      padding: 0;
+      background: #26313b;
+      border: 1px solid #33414d;
+      border-radius: 2px;
+      cursor: default;
+    }
+    .seat.available { background: #1e2a33; border-color: #354858; cursor: pointer; }
+    .seat.available:hover { border-color: var(--teal); }
+    .seat.selected {
+      background: var(--orange);
+      border-color: var(--orange);
+      box-shadow: 0 0 0 2px rgba(255, 122, 69, 0.15);
+    }
+    .seat.locked { background: var(--red-soft); border-color: #673039; }
+    .seat.sold { background: #251d20; border-color: #453238; }
+    .seat.unavailable { visibility: hidden; }
+    .seat-empty { min-height: 13px; }
+    .seat-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .seat-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .legend-swatch {
+      width: 8px;
+      height: 8px;
+      border: 1px solid #3d4d5b;
+      border-radius: 2px;
+    }
+    .legend-swatch.available { background: #1e2a33; }
+    .legend-swatch.selected { background: var(--orange); border-color: var(--orange); }
+    .legend-swatch.locked { background: var(--red-soft); border-color: #673039; }
+    .legend-swatch.sold { background: #251d20; border-color: #453238; }
+
+    .thread-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    .thread-preset {
+      min-height: 30px;
+      padding: 4px 3px;
+      color: var(--muted);
+      background: #0f151c;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 10px;
+      cursor: pointer;
+    }
+    .thread-preset.active {
+      color: var(--orange);
+      background: var(--orange-soft);
+      border-color: #70402d;
+    }
+    .target-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 38px;
+      padding: 7px 10px;
+      margin-bottom: 10px;
+      background: #0f151c;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+    .target-line span { color: var(--muted); font-size: 10px; }
+    .target-line strong {
+      overflow: hidden;
+      color: var(--yellow);
+      font-family: var(--mono);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .run-actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 7px;
+    }
+
+    .stage-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .metric-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .metric {
+      min-width: 0;
+      padding: 14px 15px;
+      background: var(--bg-raised);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+    .metric-label {
+      display: block;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .metric-value {
+      display: block;
+      margin-top: 5px;
+      overflow: hidden;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 24px;
+      line-height: 1.1;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .metric-value.orange { color: var(--orange); }
+    .metric-value.teal { color: var(--teal); }
+    .metric-value.red { color: var(--red); }
+    .metric small {
+      display: block;
+      margin-top: 5px;
+      overflow: hidden;
+      color: var(--faint);
+      font-size: 9px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .arena {
+      padding: clamp(15px, 2.4vw, 23px);
+    }
+    .arena-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .arena-title { min-width: 0; }
+    .arena-title h1 {
+      margin: 0;
+      font-size: clamp(20px, 2.4vw, 28px);
+      line-height: 1.2;
+    }
+    .arena-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 13px;
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .arena-meta span { display: inline-flex; align-items: center; gap: 5px; }
+    .run-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 5px 9px;
+      color: var(--muted);
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 9px;
+      white-space: nowrap;
+    }
+    .run-state.passed { color: var(--teal); background: var(--teal-soft); border-color: #24534c; }
+    .run-state.failed { color: var(--red); background: var(--red-soft); border-color: #68313a; }
+    .run-state.running { color: var(--yellow); background: var(--yellow-soft); border-color: #655529; }
+    .progress-wrap { margin: 18px 0 15px; }
+    .progress-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .progress-meta strong { color: var(--text); font-family: var(--mono); }
+    .progress-track {
+      height: 5px;
+      overflow: hidden;
+      background: #202b35;
+      border-radius: 999px;
+    }
+    .progress-fill {
+      width: 0;
+      height: 100%;
+      background: var(--orange);
+      transition: width 160ms ease;
+    }
+
+    .request-stage {
+      position: relative;
+      min-height: 232px;
+      padding: 14px;
+      background: #0b1117;
+      border: 1px solid #202b35;
+      border-radius: 7px;
+    }
+    .request-stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 11px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .request-stage-head strong {
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 10px;
+    }
+    .request-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+      gap: 5px;
+      max-height: 310px;
+      overflow: auto;
+      align-content: start;
+    }
+    .request-cell {
+      display: grid;
+      min-height: 27px;
+      place-items: center;
+      padding: 2px;
+      color: #5d6a78;
+      background: #151d25;
+      border: 1px solid #24303b;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 8px;
+      cursor: default;
+    }
+    .request-cell.queued { animation: queued-breathe 1.5s ease-in-out infinite; }
+    .request-cell.success {
+      color: #071411;
+      background: var(--teal);
+      border-color: var(--teal);
+      animation: win-flash 420ms ease-out;
+    }
+    .request-cell.rejected {
+      color: #f3b9be;
+      background: var(--red-soft);
+      border-color: #54303a;
+    }
+    .request-cell.error {
+      color: #1d1607;
+      background: var(--yellow);
+      border-color: var(--yellow);
+    }
+    @keyframes queued-breathe {
+      50% { border-color: #3d4c5a; color: #8b98a5; }
+    }
+    @keyframes win-flash {
+      0% { box-shadow: 0 0 0 0 rgba(47, 199, 179, 0.5); }
+      100% { box-shadow: 0 0 0 8px rgba(47, 199, 179, 0); }
+    }
+    .request-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 13px;
+      margin-top: 11px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .request-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .request-legend i {
+      width: 8px;
+      height: 8px;
+      border: 1px solid #35414c;
+      border-radius: 2px;
+    }
+    .request-legend .success { background: var(--teal); border-color: var(--teal); }
+    .request-legend .rejected { background: var(--red-soft); border-color: #54303a; }
+    .request-legend .queued { background: #151d25; }
+
+    .result-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 14px;
+    }
+    .result-panel {
+      min-width: 0;
+      background: var(--bg-raised);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+    .result-body { padding: 15px 16px 16px; }
+    .proof-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 11px 14px;
+    }
+    .proof-item { min-width: 0; }
+    .proof-item span {
+      display: block;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .proof-item strong {
+      display: block;
+      margin-top: 3px;
+      overflow: hidden;
+      font-family: var(--mono);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .proof-item strong.good { color: var(--teal); }
+    .proof-item strong.bad { color: var(--red); }
+    .proof-empty {
+      padding: 20px 4px;
+      color: var(--muted);
+      font-size: 11px;
+      text-align: center;
+    }
+    .proof-actions {
+      display: flex;
+      gap: 7px;
+      padding-top: 13px;
+      margin-top: 13px;
+      border-top: 1px solid var(--line);
+    }
+    .latency-grid {
+      display: grid;
+      gap: 11px;
+    }
+    .latency-row {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr) 64px;
+      gap: 8px;
+      align-items: center;
+    }
+    .latency-row span,
+    .latency-row strong {
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .latency-row span { color: var(--muted); }
+    .latency-row strong { text-align: right; }
+    .latency-track {
+      height: 6px;
+      overflow: hidden;
+      background: #202b35;
+      border-radius: 999px;
+    }
+    .latency-bar {
+      width: 0;
+      height: 100%;
+      background: var(--teal);
+      border-radius: 999px;
+      transition: width 200ms ease;
+    }
+    .latency-bar.p95 { background: var(--yellow); }
+    .latency-bar.max { background: var(--orange); }
+    .reason-list {
+      display: grid;
+      gap: 7px;
+      padding-top: 13px;
+      margin-top: 13px;
+      border-top: 1px solid var(--line);
+    }
+    .reason-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .reason-row span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .reason-row strong {
+      flex: none;
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+
+    .history-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+    }
+    .history-table th,
+    .history-table td {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      white-space: nowrap;
+    }
+    .history-table th {
+      color: var(--muted);
+      font-size: 9px;
+      font-weight: 600;
+    }
+    .history-table tbody tr:last-child td { border-bottom: 0; }
+    .history-table code {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .result-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--muted);
+    }
+    .result-chip::before {
+      width: 6px;
+      height: 6px;
+      content: "";
+      background: var(--faint);
+      border-radius: 50%;
+    }
+    .result-chip.passed { color: var(--teal); }
+    .result-chip.passed::before { background: var(--teal); }
+    .result-chip.failed { color: var(--red); }
+    .result-chip.failed::before { background: var(--red); }
+    .history-empty {
+      padding: 18px;
+      color: var(--muted);
+      font-size: 11px;
+      text-align: center;
+    }
+    .table-scroll { overflow-x: auto; }
+
+    @media (max-width: 1080px) {
+      .app { grid-template-columns: 310px minmax(0, 1fr); }
+      .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .result-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 1fr; }
+      .control-column { order: 0; }
+      .stage-column { order: 1; }
+      .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 520px) {
+      .topbar { align-items: flex-start; gap: 10px; }
+      .connection { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+      .app { padding: 12px 10px 36px; }
+      .metric { padding: 11px; }
+      .metric-value { font-size: 19px; }
+      .arena-head { display: block; }
+      .run-state { margin-top: 10px; }
+      .request-grid { grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+      .proof-grid { grid-template-columns: 1fr; }
+      .field-row { grid-template-columns: 1fr; }
+      .run-actions { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v4a6 6 0 0 1-12 0V8"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7h-5V2M20 2v5h-5M4 17h5v5M4 22v-5h5"/><path d="M19 12a7 7 0 0 0-12-5M5 12a7 7 0 0 0 12 5"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M14 3h7v18h-7"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"><svg class="icon"><use href="#i-zap"></use></svg></span>
+      <div class="brand-copy">
+        <strong>SEAT RUSH LAB</strong>
+        <span>独立并发抢座实验台 · 不属于业务前端</span>
+      </div>
+    </div>
+    <div class="connection">
+      <i class="status-dot" id="connection-dot"></i>
+      <span id="connection-text">未连接</span>
+    </div>
+  </header>
+
+  <main class="app">
+    <aside class="control-column">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-kicker">01 / CONNECTION</p>
+            <h2>实验连接</h2>
+          </div>
+          <button class="compact-button" id="logout-button" type="button" hidden>
+            <svg class="icon"><use href="#i-logout"></use></svg>
+            断开
+          </button>
+        </div>
+        <div class="panel-body">
+          <form id="login-form">
+            <label class="field">
+              <span>Spring Boot 地址</span>
+              <input id="backend-url" name="backendUrl" inputmode="url" autocomplete="url" required>
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>用户名</span>
+                <input name="username" autocomplete="username" required>
+              </label>
+              <label class="field">
+                <span>密码</span>
+                <input name="password" type="password" autocomplete="current-password" required>
+              </label>
+            </div>
+            <button class="primary-button wide" type="submit" id="login-button">
+              <svg class="icon"><use href="#i-plug"></use></svg>
+              连接并读取场次
+            </button>
+            <p class="form-note" id="login-error" role="alert"></p>
+          </form>
+
+          <div class="login-summary" id="login-summary">
+            <div style="display:flex;align-items:center;gap:9px;min-width:0">
+              <span class="user-badge" id="user-badge">U</span>
+              <div style="min-width:0">
+                <strong id="user-name">-</strong>
+                <span id="user-role">-</span>
+              </div>
+            </div>
+            <span class="mono muted" id="session-count">0 场</span>
+          </div>
+
+          <div id="lab-controls" hidden>
+            <label class="field">
+              <span>真实场次</span>
+              <select id="session-select"></select>
+            </label>
+
+            <div class="seat-section">
+              <div class="section-label">
+                <strong>选择争抢座位</strong>
+                <span id="seat-map-status">未加载</span>
+              </div>
+              <div class="screen-line" aria-hidden="true"></div>
+              <div class="seat-map" id="seat-map">
+                <div class="history-empty">登录后加载座位图</div>
+              </div>
+              <div class="seat-legend">
+                <span><i class="legend-swatch available"></i>可售</span>
+                <span><i class="legend-swatch selected"></i>目标</span>
+                <span><i class="legend-swatch locked"></i>已锁</span>
+                <span><i class="legend-swatch sold"></i>已售</span>
+              </div>
+            </div>
+
+            <div class="seat-section">
+              <div class="section-label">
+                <strong>并发请求数</strong>
+                <span id="thread-count-label">50</span>
+              </div>
+              <div class="thread-row" id="thread-presets">
+                <button class="thread-preset" type="button" data-threads="20">20</button>
+                <button class="thread-preset active" type="button" data-threads="50">50</button>
+                <button class="thread-preset" type="button" data-threads="100">100</button>
+                <button class="thread-preset" type="button" data-threads="200">200</button>
+              </div>
+              <label class="field">
+                <span>自定义数量</span>
+                <input id="thread-input" type="number" min="2" max="200" value="50">
+              </label>
+              <div class="target-line">
+                <span>目标座位</span>
+                <strong id="target-seat">尚未选择</strong>
+              </div>
+              <div class="run-actions">
+                <button class="primary-button" id="run-button" type="button" disabled>
+                  <svg class="icon"><use href="#i-play"></use></svg>
+                  开始真实并发
+                </button>
+                <button class="secondary-button" id="release-button" type="button" disabled title="取消本轮订单并释放座位">
+                  <svg class="icon"><use href="#i-refresh"></use></svg>
+                </button>
+              </div>
+              <p class="form-note" id="run-error" role="alert"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="stage-column">
+      <section class="metric-strip" aria-label="本轮指标">
+        <article class="metric">
+          <span class="metric-label">并发请求</span>
+          <strong class="metric-value orange" id="metric-total">--</strong>
+          <small id="metric-total-note">等待实验</small>
+        </article>
+        <article class="metric">
+          <span class="metric-label">成功落库</span>
+          <strong class="metric-value teal" id="metric-success">--</strong>
+          <small>同一座位应只有 1 单</small>
+        </article>
+        <article class="metric">
+          <span class="metric-label">被拒请求</span>
+          <strong class="metric-value red" id="metric-rejected">--</strong>
+          <small id="metric-rejected-note">原子锁座拒绝</small>
+        </article>
+        <article class="metric">
+          <span class="metric-label">P95 延迟</span>
+          <strong class="metric-value" id="metric-p95">--</strong>
+          <small id="metric-wall">端到端耗时 --</small>
+        </article>
+      </section>
+
+      <section class="panel arena">
+        <div class="arena-head">
+          <div class="arena-title">
+            <p class="panel-kicker">02 / CONTENTION</p>
+            <h1 id="arena-title">等待选择真实场次</h1>
+            <div class="arena-meta">
+              <span><svg class="icon" style="width:13px;height:13px"><use href="#i-users"></use></svg><b id="arena-threads">50</b> 个并发请求</span>
+              <span><svg class="icon" style="width:13px;height:13px"><use href="#i-lock"></use></svg><b id="arena-seat">未选座</b></span>
+              <span><svg class="icon" style="width:13px;height:13px"><use href="#i-database"></use></svg>真实写入 Spring Boot 数据库</span>
+            </div>
+          </div>
+          <span class="run-state" id="run-state"><i class="status-dot"></i><span>待命</span></span>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-meta">
+            <span id="phase-label">等待开始</span>
+            <strong id="progress-label">0 / 0</strong>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+        </div>
+
+        <div class="request-stage">
+          <div class="request-stage-head">
+            <span>请求发令矩阵</span>
+            <strong id="run-id-label">NO RUN</strong>
+          </div>
+          <div class="request-grid" id="request-grid">
+            <div class="history-empty" style="grid-column:1/-1">点击“开始真实并发”后显示</div>
+          </div>
+          <div class="request-legend">
+            <span><i class="queued"></i>等待 / 发令</span>
+            <span><i class="success"></i>成功</span>
+            <span><i class="rejected"></i>被拒</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="result-grid">
+        <section class="result-panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">03 / DATABASE PROOF</p>
+              <h2>数据库回读</h2>
+            </div>
+            <span class="run-state" id="proof-state">未验证</span>
+          </div>
+          <div class="result-body" id="proof-body">
+            <div class="proof-empty">成功订单会通过详情接口再次回读，并复查座位状态。</div>
+          </div>
+        </section>
+
+        <section class="result-panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-kicker">04 / TIMING</p>
+              <h2>延迟与拒绝原因</h2>
+            </div>
+          </div>
+          <div class="result-body">
+            <div class="latency-grid">
+              <div class="latency-row">
+                <span>P50</span>
+                <div class="latency-track"><div class="latency-bar" id="bar-p50"></div></div>
+                <strong id="latency-p50">-- ms</strong>
+              </div>
+              <div class="latency-row">
+                <span>P95</span>
+                <div class="latency-track"><div class="latency-bar p95" id="bar-p95"></div></div>
+                <strong id="latency-p95">-- ms</strong>
+              </div>
+              <div class="latency-row">
+                <span>MAX</span>
+                <div class="latency-track"><div class="latency-bar max" id="bar-max"></div></div>
+                <strong id="latency-max">-- ms</strong>
+              </div>
+            </div>
+            <div class="reason-list" id="reason-list">
+              <div class="proof-empty" style="padding:10px">暂无拒绝原因</div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="result-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-kicker">05 / RUN HISTORY</p>
+            <h2>最近实验</h2>
+          </div>
+          <span class="muted mono" style="font-size:9px">保留最近 8 轮</span>
+        </div>
+        <div class="table-scroll" id="history-wrap">
+          <div class="history-empty">还没有实验记录</div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const state = {
+        authenticated: false,
+        user: null,
+        sessions: [],
+        sessionId: null,
+        seatMap: null,
+        seatId: null,
+        threads: 50,
+        run: null,
+        history: [],
+        polling: null,
+        busy: false
+      };
+
+      const $ = (selector) => document.querySelector(selector);
+      const escapeHtml = (value) => String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          method: options.method || "GET",
+          headers: options.body ? { "Content-Type": "application/json" } : {},
+          body: options.body ? JSON.stringify(options.body) : undefined
+        });
+        const payload = await response.json().catch(() => ({ error: "响应不是合法 JSON" }));
+        if (!response.ok) {
+          throw new Error(payload.error || payload.msg || `HTTP ${response.status}`);
+        }
+        return payload;
+      }
+
+      function setConnection(mode, text) {
+        const dot = $("#connection-dot");
+        dot.className = `status-dot ${mode || ""}`;
+        $("#connection-text").textContent = text;
+      }
+
+      function formatDateTime(value) {
+        if (!value) return "--";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return String(value).replace("T", " ");
+        const pad = (part) => String(part).padStart(2, "0");
+        return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      }
+
+      function formatNumber(value, digits = 1) {
+        return Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : "--";
+      }
+
+      function updateThreads(value) {
+        const numeric = Math.max(2, Math.min(200, Number(value) || 50));
+        state.threads = numeric;
+        $("#thread-input").value = numeric;
+        $("#thread-count-label").textContent = numeric;
+        $("#arena-threads").textContent = numeric;
+        document.querySelectorAll(".thread-preset").forEach((button) => {
+          button.classList.toggle("active", Number(button.dataset.threads) === numeric);
+        });
+      }
+
+      function setLoggedIn(user) {
+        state.authenticated = Boolean(user);
+        state.user = user;
+        $("#login-form").hidden = Boolean(user);
+        $("#login-summary").classList.toggle("visible", Boolean(user));
+        $("#logout-button").hidden = !user;
+        $("#lab-controls").hidden = !user;
+        if (user) {
+          const name = user.nickname || user.username || "用户";
+          $("#user-name").textContent = name;
+          $("#user-badge").textContent = String(name).slice(0, 1).toUpperCase();
+          $("#user-role").textContent = user.role === "ADMIN" ? "ADMIN · 管理员账号" : "USER · 普通账号";
+          setConnection("online", "已连接");
+        } else {
+          setConnection("", "未连接");
+        }
+      }
+
+      async function login(event) {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        $("#login-button").disabled = true;
+        $("#login-error").textContent = "";
+        setConnection("running", "正在连接");
+        try {
+          const payload = await api("/lab/login", {
+            method: "POST",
+            body: {
+              backendUrl: form.get("backendUrl"),
+              username: form.get("username"),
+              password: form.get("password")
+            }
+          });
+          setLoggedIn(payload.user);
+          event.currentTarget.elements.password.value = "";
+          await loadSessions();
+          await refreshStatus();
+        } catch (error) {
+          setConnection("failed", "连接失败");
+          $("#login-error").textContent = error.message;
+        } finally {
+          $("#login-button").disabled = false;
+        }
+      }
+
+      async function logout() {
+        try {
+          await api("/lab/logout", { method: "POST", body: {} });
+        } catch (_) {
+          // The local page should still reset even if the lab process is gone.
+        }
+        state.sessions = [];
+        state.sessionId = null;
+        state.seatMap = null;
+        state.seatId = null;
+        state.run = null;
+        state.history = [];
+        clearPolling();
+        setLoggedIn(null);
+        $("#session-select").innerHTML = "";
+        $("#seat-map").innerHTML = '<div class="history-empty">登录后加载座位图</div>';
+        $("#target-seat").textContent = "尚未选择";
+        renderRun(null);
+        renderHistory([]);
+      }
+
+      async function loadSessions() {
+        const payload = await api("/lab/sessions");
+        state.sessions = payload.sessions || [];
+        const select = $("#session-select");
+        select.innerHTML = "";
+        if (!state.sessions.length) {
+          const option = document.createElement("option");
+          option.textContent = "没有可售场次";
+          option.value = "";
+          select.append(option);
+          $("#seat-map-status").textContent = "无场次";
+          $("#seat-map").innerHTML = '<div class="history-empty">当前没有可售场次</div>';
+          $("#run-button").disabled = true;
+          return;
+        }
+        for (const session of state.sessions) {
+          const option = document.createElement("option");
+          option.value = String(session.id);
+          option.textContent = `${formatDateTime(session.startTime)} · ${session.movieName} · ${session.hallName}`;
+          select.append(option);
+        }
+        state.sessionId = Number(state.sessions[0].id);
+        select.value = String(state.sessionId);
+        $("#session-count").textContent = `${state.sessions.length} 场`;
+        await loadSeatMap();
+      }
+
+      function currentSession() {
+        return state.sessions.find((item) => Number(item.id) === Number(state.sessionId)) || null;
+      }
+
+      async function loadSeatMap() {
+        if (!state.sessionId) return;
+        $("#seat-map-status").textContent = "加载中";
+        $("#run-button").disabled = true;
+        try {
+          const payload = await api(`/lab/seatmap?sessionId=${encodeURIComponent(state.sessionId)}`);
+          state.seatMap = payload.seatMap;
+          state.seatId = pickDefaultSeat(payload.seatMap);
+          renderSeatMap();
+          renderArenaHeader();
+        } catch (error) {
+          state.seatMap = null;
+          state.seatId = null;
+          $("#seat-map-status").textContent = "加载失败";
+          $("#seat-map").innerHTML = `<div class="history-empty">${escapeHtml(error.message)}</div>`;
+        }
+      }
+
+      function pickDefaultSeat(seatMap) {
+        const available = [];
+        for (const row of seatMap.rows || []) {
+          for (const seat of row.seats || []) {
+            if (Number(seat.status) === 0) {
+              available.push({ ...seat, rowNo: Number(row.rowNo) });
+            }
+          }
+        }
+        if (!available.length) return null;
+        const centerRow = (Number(seatMap.rowCount) + 1) / 2;
+        const centerCol = (Number(seatMap.colCount) + 1) / 2;
+        available.sort((left, right) => (
+          Math.abs(left.rowNo - centerRow) + Math.abs(left.colNo - centerCol) * 1.2
+        ) - (
+          Math.abs(right.rowNo - centerRow) + Math.abs(right.colNo - centerCol) * 1.2
+        ));
+        return available[0].seatId;
+      }
+
+      function renderSeatMap() {
+        const map = state.seatMap;
+        if (!map) return;
+        const container = $("#seat-map");
+        container.innerHTML = "";
+        for (const row of map.rows || []) {
+          const byCol = new Map((row.seats || []).map((seat) => [Number(seat.colNo), seat]));
+          const rowEl = document.createElement("div");
+          rowEl.className = "seat-row";
+          const label = document.createElement("span");
+          label.className = "row-label";
+          label.textContent = row.rowNo;
+          const grid = document.createElement("div");
+          grid.className = "seat-row-grid";
+          grid.style.setProperty("--cols", String(map.colCount));
+          for (let col = 1; col <= Number(map.colCount); col += 1) {
+            const seat = byCol.get(col);
+            if (!seat) {
+              const empty = document.createElement("span");
+              empty.className = "seat-empty";
+              grid.append(empty);
+              continue;
+            }
+            const button = document.createElement("button");
+            const status = Number(seat.status);
+            button.type = "button";
+            button.className = "seat";
+            if (status === 0) button.classList.add("available");
+            if (status === 1) button.classList.add("locked");
+            if (status === 2) button.classList.add("sold");
+            if (status === 3) button.classList.add("unavailable");
+            if (Number(seat.seatId) === Number(state.seatId)) button.classList.add("selected");
+            button.title = `${row.rowNo}排${col}座 · ${seatStatusText(status)}`;
+            button.setAttribute("aria-label", button.title);
+            if (status === 0) {
+              button.addEventListener("click", () => {
+                if (state.busy) return;
+                state.seatId = Number(seat.seatId);
+                renderSeatMap();
+                renderArenaHeader();
+              });
+            }
+            grid.append(button);
+          }
+          rowEl.append(label, grid);
+          container.append(rowEl);
+        }
+        const target = findSeat(state.seatId);
+        $("#seat-map-status").textContent = target
+          ? `${target.rowNo}排${target.colNo}座 · ${target.area || "普通"}区`
+          : "无空座";
+        $("#run-button").disabled = state.busy || !target || Number(target.status) !== 0;
+      }
+
+      function seatStatusText(status) {
+        return ({ 0: "可售", 1: "已锁", 2: "已售", 3: "不可售" })[Number(status)] || "未知";
+      }
+
+      function findSeat(seatId) {
+        if (!state.seatMap || seatId == null) return null;
+        for (const row of state.seatMap.rows || []) {
+          for (const seat of row.seats || []) {
+            if (Number(seat.seatId) === Number(seatId)) {
+              return { ...seat, rowNo: Number(row.rowNo) };
+            }
+          }
+        }
+        return null;
+      }
+
+      function renderArenaHeader() {
+        const session = currentSession();
+        const target = findSeat(state.seatId);
+        if (!session) {
+          $("#arena-title").textContent = "等待选择真实场次";
+        } else {
+          $("#arena-title").textContent = session.movieName;
+        }
+        $("#arena-seat").textContent = target
+          ? `${target.rowNo}排${target.colNo}座`
+          : "未选座";
+        $("#target-seat").textContent = target
+          ? `${target.rowNo}排${target.colNo}座 · ¥${formatNumber(target.price, 2)}`
+          : "尚未选择";
+      }
+
+      async function startRun() {
+        if (state.busy) return;
+        const target = findSeat(state.seatId);
+        if (!state.sessionId || !target) {
+          $("#run-error").textContent = "请先选择场次和座位";
+          return;
+        }
+        $("#run-error").textContent = "";
+        state.busy = true;
+        $("#run-button").disabled = true;
+        try {
+          await api("/lab/run", {
+            method: "POST",
+            body: {
+              sessionId: Number(state.sessionId),
+              seatId: Number(target.seatId),
+              threads: state.threads,
+              autoReleasePrevious: true
+            }
+          });
+          startPolling();
+        } catch (error) {
+          state.busy = false;
+          $("#run-button").disabled = false;
+          $("#run-error").textContent = error.message;
+        }
+      }
+
+      async function releaseLast() {
+        $("#release-button").disabled = true;
+        $("#run-error").textContent = "";
+        try {
+          await api("/lab/release", { method: "POST", body: {} });
+          await refreshStatus();
+          await loadSeatMap();
+        } catch (error) {
+          $("#run-error").textContent = error.message;
+        } finally {
+          $("#release-button").disabled = !(state.run && state.run.winner && !state.run.winnerReleased);
+        }
+      }
+
+      function startPolling() {
+        clearPolling();
+        state.polling = window.setInterval(refreshStatus, 180);
+        refreshStatus();
+      }
+
+      function clearPolling() {
+        if (state.polling) {
+          window.clearInterval(state.polling);
+          state.polling = null;
+        }
+      }
+
+      async function refreshStatus() {
+        try {
+          const payload = await api("/lab/status");
+          if (payload.authenticated && !state.authenticated) {
+            setLoggedIn(payload.user);
+            if (!state.sessions.length) await loadSessions();
+          }
+          state.history = payload.history || [];
+          renderRun(payload.run);
+          renderHistory(state.history);
+          if (payload.run && payload.run.status !== "running") {
+            clearPolling();
+            state.busy = false;
+            if (state.seatMap) await loadSeatMap();
+          }
+        } catch (error) {
+          setConnection("failed", "连接失败");
+        }
+      }
+
+      function renderRun(run) {
+        state.run = run;
+        const total = Number(run?.total || state.threads);
+        const completed = Number(run?.completed || 0);
+        const success = Number(run?.successCount || 0);
+        const rejected = Number(run?.failureCount || 0);
+        const status = run?.status || "idle";
+        const running = status === "running";
+
+        $("#metric-total").textContent = run ? String(run.total) : "--";
+        $("#metric-total-note").textContent = run ? `目标 ${run.target?.seatLabel || "--"}` : "等待实验";
+        $("#metric-success").textContent = run ? String(success) : "--";
+        $("#metric-rejected").textContent = run ? String(rejected) : "--";
+        $("#metric-p95").textContent = run?.latency ? `${formatNumber(run.latency.p95Ms, 0)} ms` : "--";
+        $("#metric-wall").textContent = run?.wallTimeMs ? `端到端 ${formatNumber(run.wallTimeMs, 0)} ms` : "端到端耗时 --";
+        $("#metric-rejected-note").textContent = run
+          ? (success > 1 ? "发现重复成功，需检查" : "原子锁座拒绝")
+          : "原子锁座拒绝";
+
+        $("#arena-threads").textContent = total;
+        $("#arena-seat").textContent = run?.target?.seatLabel || (
+          findSeat(state.seatId) ? `${findSeat(state.seatId).rowNo}排${findSeat(state.seatId).colNo}座` : "未选座"
+        );
+        $("#phase-label").textContent = run?.phase || "等待开始";
+        $("#progress-label").textContent = run ? `${completed} / ${run.total}` : "0 / 0";
+        $("#progress-fill").style.width = run?.total
+          ? `${Math.min(100, completed / Number(run.total) * 100)}%`
+          : "0";
+        $("#run-id-label").textContent = run?.runId || "NO RUN";
+
+        const runState = $("#run-state");
+        runState.className = `run-state ${status === "idle" ? "" : status}`;
+        const stateText = status === "running"
+          ? "施压中"
+          : status === "passed"
+            ? "PASS"
+            : status === "failed"
+              ? "FAIL"
+              : "待命";
+        runState.innerHTML = `<i class="status-dot ${running ? "running" : status === "passed" ? "online" : status === "failed" ? "failed" : ""}"></i><span>${stateText}</span>`;
+
+        const proofState = $("#proof-state");
+        proofState.className = `run-state ${run?.pass === true ? "passed" : run?.pass === false ? "failed" : ""}`;
+        proofState.innerHTML = `<span>${run?.pass === true ? "已验证" : run?.pass === false ? "未通过" : "未验证"}</span>`;
+
+        if (run?.results?.length) {
+          $("#request-grid").innerHTML = run.results.map((item, index) => {
+            const cls = item.state === "success"
+              ? "success"
+              : item.state === "rejected"
+                ? "rejected"
+                : item.state === "error"
+                  ? "error"
+                  : "queued";
+            const latency = item.latencyMs == null ? "" : ` · ${item.latencyMs}ms`;
+            return `<span class="request-cell ${cls}" title="${escapeHtml(item.msg || "")}${latency}">${String(index + 1).padStart(3, "0")}</span>`;
+          }).join("");
+        } else {
+          $("#request-grid").innerHTML = '<div class="history-empty" style="grid-column:1/-1">点击“开始真实并发”后显示</div>';
+        }
+
+        renderProof(run);
+        renderLatency(run);
+        $("#release-button").disabled = !(run?.winner && !run.winnerReleased);
+        if (!running) {
+          state.busy = false;
+          $("#run-button").disabled = !state.authenticated || !findSeat(state.seatId);
+        }
+        if (running) {
+          state.busy = true;
+          $("#run-button").disabled = true;
+          $("#release-button").disabled = true;
+        }
+      }
+
+      function renderProof(run) {
+        const body = $("#proof-body");
+        const proof = run?.dbProof;
+        if (!proof) {
+          const error = run?.error
+            ? `<div class="proof-empty" style="color:var(--red)">${escapeHtml(run.error)}</div>`
+            : '<div class="proof-empty">成功订单会通过详情接口再次回读，并复查座位状态。</div>';
+          body.innerHTML = error;
+          return;
+        }
+        body.innerHTML = `
+          <div class="proof-grid">
+            <div class="proof-item">
+              <span>订单号</span>
+              <strong>${escapeHtml(proof.orderNo || "--")}</strong>
+            </div>
+            <div class="proof-item">
+              <span>数据库订单 ID</span>
+              <strong>${escapeHtml(proof.orderId ?? "--")}</strong>
+            </div>
+            <div class="proof-item">
+              <span>订单状态</span>
+              <strong class="${proof.readBackOk ? "good" : "bad"}">${escapeHtml(proof.statusDesc || proof.status || "--")}</strong>
+            </div>
+            <div class="proof-item">
+              <span>命中数据库记录</span>
+              <strong class="${proof.persistedMatches === 1 ? "good" : "bad"}">${escapeHtml(proof.persistedMatches ?? 0)} / 1</strong>
+            </div>
+            <div class="proof-item">
+              <span>座位复查</span>
+              <strong class="${proof.seatStatus === 1 ? "good" : "bad"}">${escapeHtml(proof.seatStatusDesc || "--")}</strong>
+            </div>
+            <div class="proof-item">
+              <span>创建时间</span>
+              <strong>${escapeHtml(formatDateTime(proof.createdAt))}</strong>
+            </div>
+            <div class="proof-item">
+              <span>请求 ID</span>
+              <strong title="${escapeHtml(proof.requestId || "")}">${escapeHtml(proof.requestId || "--")}</strong>
+            </div>
+            <div class="proof-item">
+              <span>会员 ID</span>
+              <strong>${escapeHtml(proof.memberId ?? "--")}</strong>
+            </div>
+          </div>
+          <div class="proof-actions">
+            <span class="run-state ${run.pass ? "passed" : "failed"}">
+              <svg class="icon" style="width:13px;height:13px"><use href="#i-shield"></use></svg>
+              ${run.pass ? "零重复售出，持久化验证通过" : "结果未满足单一成功条件"}
+            </span>
+            ${run.winnerReleased ? '<span class="run-state">座位已释放</span>' : ""}
+          </div>
+        `;
+      }
+
+      function renderLatency(run) {
+        const latency = run?.latency;
+        const max = Math.max(Number(latency?.maxMs || 0), 1);
+        const setBar = (id, value) => {
+          $(id).style.width = latency ? `${Math.max(3, Number(value || 0) / max * 100)}%` : "0";
+        };
+        $("#latency-p50").textContent = latency ? `${formatNumber(latency.p50Ms, 1)} ms` : "-- ms";
+        $("#latency-p95").textContent = latency ? `${formatNumber(latency.p95Ms, 1)} ms` : "-- ms";
+        $("#latency-max").textContent = latency ? `${formatNumber(latency.maxMs, 1)} ms` : "-- ms";
+        setBar("#bar-p50", latency?.p50Ms);
+        setBar("#bar-p95", latency?.p95Ms);
+        setBar("#bar-max", latency?.maxMs);
+
+        const reasons = run?.failureReasons || [];
+        $("#reason-list").innerHTML = reasons.length
+          ? reasons.slice(0, 5).map((item) => `
+              <div class="reason-row">
+                <span title="${escapeHtml(item.reason)}">${escapeHtml(item.reason)}</span>
+                <strong>×${escapeHtml(item.count)}</strong>
+              </div>
+            `).join("")
+          : '<div class="proof-empty" style="padding:10px">暂无拒绝原因</div>';
+      }
+
+      function renderHistory(history) {
+        if (!history?.length) {
+          $("#history-wrap").innerHTML = '<div class="history-empty">还没有实验记录</div>';
+          return;
+        }
+        $("#history-wrap").innerHTML = `
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>座位</th>
+                <th>并发</th>
+                <th>成功</th>
+                <th>被拒</th>
+                <th>耗时</th>
+                <th>订单</th>
+                <th>结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${history.map((item) => `
+                <tr>
+                  <td class="mono">${escapeHtml(formatDateTime(item.finishedAt))}</td>
+                  <td>${escapeHtml(item.target?.seatLabel || "--")}</td>
+                  <td class="mono">${escapeHtml(item.total ?? "--")}</td>
+                  <td class="mono" style="color:var(--teal)">${escapeHtml(item.successCount ?? "--")}</td>
+                  <td class="mono" style="color:var(--red)">${escapeHtml(item.failureCount ?? "--")}</td>
+                  <td class="mono">${item.wallTimeMs == null ? "--" : `${formatNumber(item.wallTimeMs, 0)} ms`}</td>
+                  <td><code>${escapeHtml(item.winner?.orderNo || "--")}</code></td>
+                  <td><span class="result-chip ${item.pass ? "passed" : "failed"}">${item.pass ? "PASS" : "FAIL"}</span></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+
+      function bindEvents() {
+        $("#login-form").addEventListener("submit", login);
+        $("#logout-button").addEventListener("click", logout);
+        $("#session-select").addEventListener("change", async (event) => {
+          if (state.busy) return;
+          state.sessionId = Number(event.target.value);
+          await loadSeatMap();
+        });
+        document.querySelectorAll(".thread-preset").forEach((button) => {
+          button.addEventListener("click", () => {
+            if (!state.busy) updateThreads(button.dataset.threads);
+          });
+        });
+        $("#thread-input").addEventListener("change", (event) => {
+          if (!state.busy) updateThreads(event.target.value);
+        });
+        $("#run-button").addEventListener("click", startRun);
+        $("#release-button").addEventListener("click", releaseLast);
+      }
+
+      async function boot() {
+        bindEvents();
+        updateThreads(50);
+        renderHistory([]);
+        try {
+          const config = await api("/lab/config");
+          $("#backend-url").value = config.backendUrl;
+          updateThreads(config.defaultThreads || 50);
+          const status = await api("/lab/status");
+          if (status.authenticated) {
+            setLoggedIn(status.user);
+            await loadSessions();
+          }
+          state.history = status.history || [];
+          renderRun(status.run);
+          renderHistory(state.history);
+          if (status.run?.status === "running") {
+            state.busy = true;
+            startPolling();
+          }
+        } catch (error) {
+          setConnection("failed", "实验服务未启动");
+          $("#login-error").textContent = error.message;
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 package com.xinghe.cinema.ticket.controller;
 
+import com.xinghe.cinema.common.auth.RequireRole;
 import com.xinghe.cinema.common.result.Result;
 import com.xinghe.cinema.ticket.dto.SeatMapVO;
 import com.xinghe.cinema.ticket.entity.Ticket;
@@ -39,12 +40,14 @@ public class SeatMapController {
     }
 
     @GetMapping("/ticket/order/{orderId}")
+    @RequireRole("ADMIN")
     public Result<List<Ticket>> byOrder(@PathVariable Long orderId) {
         return Result.ok(ticketService.listByOrder(orderId));
     }
 
     /** 运维接口：Redis 数据丢失后重建 bitmap（文档 4.5）。 */
     @PostMapping("/admin/bitmap/rebuild")
+    @RequireRole("ADMIN")
     public Result<BitmapRebuildService.RebuildResult> rebuild() {
         return Result.ok(bitmapRebuildService.rebuildAll());
     }

@@ -11,11 +11,13 @@ import com.xinghe.cinema.order.entity.RefundRecord;
 import com.xinghe.cinema.order.mapper.OrderMapper;
 import com.xinghe.cinema.order.mapper.RefundPolicyMapper;
 import com.xinghe.cinema.order.mapper.RefundRecordMapper;
+import com.xinghe.cinema.order.support.SeatSupport;
 import com.xinghe.cinema.payment.service.RefundService;
 import com.xinghe.cinema.schedule.entity.Session;
 import com.xinghe.cinema.schedule.service.SessionService;
 import com.xinghe.cinema.ticket.service.TicketService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -42,11 +44,13 @@ public class OrderRefundService {
     private final TicketService ticketService;
     private final MemberService memberService;
     private final OrderStateMachine stateMachine;
+    private final SeatReleaseTaskService seatReleaseTaskService;
 
     public OrderRefundService(OrderMapper orderMapper, RefundPolicyMapper refundPolicyMapper,
                               RefundRecordMapper refundRecordMapper, RefundService paymentRefundService,
                               SessionService sessionService, TicketService ticketService,
-                              MemberService memberService, OrderStateMachine stateMachine) {
+                              MemberService memberService, OrderStateMachine stateMachine,
+                              SeatReleaseTaskService seatReleaseTaskService) {
         this.orderMapper = orderMapper;
         this.refundPolicyMapper = refundPolicyMapper;
         this.refundRecordMapper = refundRecordMapper;
@@ -55,6 +59,7 @@ public class OrderRefundService {
         this.ticketService = ticketService;
         this.memberService = memberService;
         this.stateMachine = stateMachine;
+        this.seatReleaseTaskService = seatReleaseTaskService;
     }
 
     /**
@@ -64,6 +69,12 @@ public class OrderRefundService {
         Order order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new BizException("订单不存在: " + orderId);
+        }
+        String bizKey = "USER_REFUND:" + orderId;
+        RefundRecord existing = refundRecordMapper.findByBizKey(bizKey);
+        if (existing != null) {
+            Order fresh = orderMapper.selectById(orderId);
+            return finishRefund(fresh != null ? fresh : order, existing);
         }
         stateMachine.assertCanTransit(order.getStatus(), OrderStatus.REFUNDING.getCode());
 
@@ -95,21 +106,69 @@ public class OrderRefundService {
         record.setFee(fee);
         record.setRefundAmount(refundAmount);
         record.setReason(reason == null ? "用户申请退票" : reason);
+        record.setBizKey(bizKey);
         record.setStatus(0);
         record.setCreatedAt(now);
-        refundRecordMapper.insert(record);
+        try {
+            refundRecordMapper.insert(record);
+        } catch (DuplicateKeyException e) {
+            RefundRecord winner = refundRecordMapper.findByBizKey(bizKey);
+            if (winner == null) {
+                throw e;
+            }
+            Order fresh = orderMapper.selectById(orderId);
+            return finishRefund(fresh != null ? fresh : order, winner);
+        }
 
-        // mock 通道同步退款成功；真实渠道应等异步退款通知再置 60
-        paymentRefundService.refund(order.getId(), order.getOrderNo(), refundAmount, fee, record.getReason());
-        record.setStatus(1);
-        refundRecordMapper.updateStatus(record);
-        orderMapper.markRefunded(orderId);
-
-        // 释放座位（删票 + 清位），座位重新可售
-        ticketService.revoke(order.getId(), session.getId(), session.getHallId());
-        memberService.releaseCoupon(order.getCouponId(), order.getId());
+        Order refunding = orderMapper.selectById(orderId);
+        finishRefund(refunding != null ? refunding : order, record);
 
         log.info("退票完成 orderNo={} feeRate={} fee={} refund={}", order.getOrderNo(), feeRate, fee, refundAmount);
+        return record;
+    }
+
+    /**
+     * 退款单是业务幂等锚点。重复请求不会再次扣款，只补齐退款流水、
+     * 订单状态、票务和座位释放。
+     */
+    private RefundRecord finishRefund(Order order, RefundRecord record) {
+        paymentRefundService.refund(order.getId(), order.getOrderNo(), record.getRefundAmount(),
+                record.getFee(), record.getReason(), record.getBizKey());
+
+        if (record.getStatus() == null || record.getStatus() != 1) {
+            record.setStatus(1);
+            refundRecordMapper.updateStatus(record);
+        }
+
+        int status = order.getStatus() == null ? 0 : order.getStatus();
+        if (status == OrderStatus.PAID.getCode() || status == OrderStatus.ISSUED.getCode()) {
+            orderMapper.markRefunding(order.getId());
+        }
+        if (orderMapper.markRefunded(order.getId()) == 0) {
+            Order fresh = orderMapper.selectById(order.getId());
+            if (fresh == null || fresh.getStatus() == null
+                    || fresh.getStatus() != OrderStatus.REFUNDED.getCode()) {
+                log.warn("refund completed but order state is not REFUNDED orderNo={} status={}",
+                        order.getOrderNo(), fresh == null ? null : fresh.getStatus());
+            }
+        }
+
+        List<Long> seatIds = SeatSupport.parseIds(order.getSeatIds());
+        try {
+            Session session = sessionService.getRequired(order.getSessionId());
+            ticketService.revoke(order.getId(), session.getId(), session.getHallId());
+            ticketService.releaseSeats(session.getId(), session.getHallId(), seatIds);
+        } catch (Exception e) {
+            log.error("退票后释放座位失败 orderNo={}，登记补偿", order.getOrderNo(), e);
+            try {
+                Session session = sessionService.getRequired(order.getSessionId());
+                seatReleaseTaskService.enqueue(SeatReleaseTaskService.SOURCE_REFUND, order.getId(),
+                        order.getOrderNo(), session.getId(), session.getHallId(), seatIds, e.getMessage());
+            } catch (Exception taskError) {
+                log.error("登记退票座位补偿失败 orderNo={}", order.getOrderNo(), taskError);
+            }
+        }
+        memberService.releaseCoupon(order.getCouponId(), order.getId());
         return record;
     }
 

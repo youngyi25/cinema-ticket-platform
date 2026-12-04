@@ -5,6 +5,7 @@ import com.xinghe.cinema.cinema.entity.Seat;
 import com.xinghe.cinema.cinema.service.HallService;
 import com.xinghe.cinema.cinema.service.SeatQueryService;
 import com.xinghe.cinema.common.enums.SeatStatus;
+import com.xinghe.cinema.common.enums.SeatType;
 import com.xinghe.cinema.common.redis.SeatBitmapRedis;
 import com.xinghe.cinema.common.util.SeatBitmapUtil;
 import com.xinghe.cinema.schedule.entity.Session;
@@ -62,7 +63,7 @@ public class SeatMapService {
      */
     public SeatMapVO seatMap(Long sessionId, Integer need) {
         int want = need == null ? DEFAULT_NEED : Math.min(Math.max(need, 1), MAX_NEED);
-        Session session = sessionService.getRequired(sessionId);
+        Session session = sessionService.getSellable(sessionId);
         Hall hall = hallService.getRequired(session.getHallId());
 
         List<Seat> seats = seatQueryService.listByHall(hall.getId());
@@ -72,27 +73,33 @@ public class SeatMapService {
         Map<String, BigDecimal> priceByArea = pricingService.previewByArea(
                 session, hall.getHallType(), List.of("A", "B", "C"));
 
-        Map<Integer, List<Seat>> byRow = new LinkedHashMap<>();
+        Map<Integer, Map<Integer, Seat>> byRow = new LinkedHashMap<>();
         for (Seat s : seats) {
-            byRow.computeIfAbsent(s.getRowNo(), k -> new ArrayList<>()).add(s);
+            byRow.computeIfAbsent(s.getRowNo(), k -> new LinkedHashMap<>()).put(s.getColNo(), s);
         }
 
-        List<SeatRowVO> rows = new ArrayList<>(byRow.size());
+        List<SeatRowVO> rows = new ArrayList<>(hall.getRowCount());
         List<Candidate> candidates = new ArrayList<>();
 
-        for (Map.Entry<Integer, List<Seat>> entry : byRow.entrySet()) {
-            int rowNo = entry.getKey();
-            List<Seat> rowSeats = entry.getValue();
-            rowSeats.sort(Comparator.comparing(Seat::getColNo));
-
+        for (int rowNo = 1; rowNo <= hall.getRowCount(); rowNo++) {
+            Map<Integer, Seat> rowSeats = byRow.getOrDefault(rowNo, Map.of());
             int base = SeatBitmapUtil.offset(rowNo, 1, hall.getColCount());
             long occupied = SeatBitmapUtil.extractRow(words, base, hall.getColCount());
-            long available = ~occupied & SeatBitmapUtil.rowMask(hall.getColCount());
+            long physicalSeatMask = 0L;
+            for (Seat seat : rowSeats.values()) {
+                if (seat.getColNo() != null && seat.getColNo() >= 1 && seat.getColNo() <= hall.getColCount()
+                        && !isBroken(seat)) {
+                    physicalSeatMask |= (1L << (seat.getColNo() - 1));
+                }
+            }
+            long available = ~occupied & physicalSeatMask;
 
             collectCandidates(candidates, rowNo, available, hall, want);
 
             List<SeatItemVO> items = new ArrayList<>(rowSeats.size());
-            for (Seat s : rowSeats) {
+            for (Seat s : rowSeats.values().stream()
+                    .sorted(Comparator.comparing(Seat::getColNo))
+                    .toList()) {
                 SeatItemVO vo = new SeatItemVO();
                 vo.setSeatId(s.getId());
                 vo.setColNo(s.getColNo());
@@ -101,7 +108,9 @@ public class SeatMapService {
                 vo.setPrice(priceByArea.getOrDefault(s.getAreaCode(), session.getBasePrice()));
 
                 boolean bitSet = (occupied & (1L << (s.getColNo() - 1))) != 0;
-                if (!bitSet) {
+                if (isBroken(s)) {
+                    vo.setStatus(SeatStatus.UNAVAILABLE.getCode());
+                } else if (!bitSet) {
                     vo.setStatus(SeatStatus.AVAILABLE.getCode());
                 } else if (soldSeatIds.contains(s.getId())) {
                     vo.setStatus(SeatStatus.SOLD.getCode());
@@ -138,6 +147,10 @@ public class SeatMapService {
         vo.setRecommend(recommend);
         vo.setRecommendRows(recommendRows);
         return vo;
+    }
+
+    private boolean isBroken(Seat seat) {
+        return seat.getSeatType() != null && seat.getSeatType() == SeatType.BROKEN.getCode();
     }
 
     /** 取整场位图并转成 word 数组。 */

@@ -1,0 +1,3130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="星河影院票务系统双端交互演示">
+  <title>星河影院 · 双端票务演示</title>
+  <style>
+    :root {
+      --canvas: #ebe7df;
+      --paper: #fbfaf6;
+      --panel: #ffffff;
+      --ink: #17181c;
+      --ink-soft: #24262d;
+      --text: #222329;
+      --muted: #77756f;
+      --muted-light: #a6a29a;
+      --line: #ddd7cc;
+      --line-dark: #383a43;
+      --red: #c94450;
+      --red-dark: #a8333e;
+      --red-pale: #f7e6e7;
+      --teal: #2f7067;
+      --teal-pale: #e4efec;
+      --gold: #b78638;
+      --gold-pale: #f5ead4;
+      --blue: #416f93;
+      --success: #2d765d;
+      --warning: #a66b1f;
+      --danger: #b43d48;
+      --radius: 8px;
+      --shadow: 0 18px 50px rgba(29, 27, 24, 0.12);
+      --font: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { min-width: 320px; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background: var(--canvas);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; }
+    button { color: inherit; }
+    button, [role="button"] { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+    button:disabled { cursor: not-allowed; }
+    svg { display: block; }
+    .icon { width: 18px; height: 18px; flex: none; stroke-width: 1.8; }
+    .icon-sm { width: 15px; height: 15px; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      padding: 22px 16px 18px;
+      color: #f5f1e9;
+      background: var(--ink);
+      border-right: 1px solid #25272e;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 8px 20px;
+    }
+    .brand-mark {
+      position: relative;
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      flex: none;
+      color: #fff;
+      background: var(--red);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .brand-mark::after {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      width: 5px;
+      height: 5px;
+      content: "";
+      background: #f3d596;
+      border-radius: 50%;
+    }
+    .brand-name {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .brand-sub {
+      margin-top: 2px;
+      color: #93949b;
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .role-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px;
+      padding: 3px;
+      margin: 0 4px 24px;
+      background: #0f1013;
+      border: 1px solid #2c2e35;
+      border-radius: 7px;
+    }
+    .role-option {
+      min-height: 34px;
+      padding: 6px 8px;
+      color: #8f9199;
+      background: transparent;
+      border: 0;
+      border-radius: 5px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .role-option.active {
+      color: var(--ink);
+      background: #f4f0e7;
+      font-weight: 700;
+    }
+
+    .side-label {
+      padding: 0 12px;
+      margin: 2px 0 9px;
+      color: #72747c;
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    .side-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .nav-button {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      min-height: 42px;
+      padding: 9px 12px;
+      color: #aaabb1;
+      background: transparent;
+      border: 0;
+      border-radius: 6px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .nav-button:hover { color: #fff; background: #22242a; }
+    .nav-button.active {
+      color: #fff;
+      background: #2a2c33;
+      box-shadow: inset 3px 0 0 var(--red);
+    }
+    .nav-button .nav-count {
+      min-width: 22px;
+      padding: 1px 6px;
+      margin-left: auto;
+      color: #f7dca8;
+      background: #3a3023;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 10px;
+      text-align: center;
+    }
+
+    .sidebar-foot {
+      padding-top: 16px;
+      margin-top: auto;
+      border-top: 1px solid #2b2d34;
+    }
+    .cinema-location {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 8px 10px 12px;
+      color: #96979e;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+    .cinema-location strong {
+      display: block;
+      color: #d9d6cf;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .text-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 0;
+      color: var(--muted);
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+    .sidebar .text-button { padding-left: 10px; color: #8f9199; font-size: 11px; }
+    .sidebar .text-button:hover { color: #fff; }
+
+    .workspace { min-width: 0; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 76px;
+      padding: 14px clamp(20px, 4vw, 48px);
+      background: rgba(251, 250, 246, 0.96);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(12px);
+    }
+    .topbar-title {
+      min-width: 0;
+    }
+    .topbar-title h1 {
+      margin: 0;
+      font-size: clamp(19px, 2.2vw, 25px);
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+    .topbar-title p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .demo-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 4px 9px;
+      color: #68512d;
+      background: var(--gold-pale);
+      border: 1px solid #ead5ad;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .demo-chip::before {
+      width: 6px;
+      height: 6px;
+      content: "";
+      background: var(--gold);
+      border-radius: 50%;
+    }
+    .avatar {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      color: #fff;
+      background: var(--teal);
+      border: 2px solid #fff;
+      border-radius: 50%;
+      box-shadow: 0 0 0 1px var(--line);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .content {
+      width: min(100%, 1440px);
+      padding: 30px clamp(18px, 4vw, 48px) 64px;
+      margin: 0 auto;
+    }
+    .page-heading {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 22px;
+    }
+    .eyebrow {
+      margin: 0 0 7px;
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+    }
+    .page-heading h2 {
+      margin: 0;
+      font-size: clamp(24px, 3vw, 35px);
+      line-height: 1.15;
+      letter-spacing: 0;
+    }
+    .page-heading .heading-note {
+      max-width: 390px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: right;
+    }
+    .heading-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .heading-meta span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 38px;
+      padding: 8px 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .button:hover { border-color: #bdb5a8; background: #fdfcf9; }
+    .button.primary {
+      color: #fff;
+      background: var(--red);
+      border-color: var(--red);
+    }
+    .button.primary:hover { background: var(--red-dark); border-color: var(--red-dark); }
+    .button.dark {
+      color: #fff;
+      background: var(--ink);
+      border-color: var(--ink);
+    }
+    .button.dark:hover { background: #2b2d34; }
+    .button.ghost { background: transparent; }
+    .button.small { min-height: 30px; padding: 5px 10px; font-size: 11px; }
+    .button:disabled {
+      color: #99958d;
+      background: #e6e1d8;
+      border-color: #ddd7cd;
+    }
+    .icon-button {
+      display: inline-grid;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      place-items: center;
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .icon-button:hover { background: #f6f2eb; }
+
+    .movie-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .movie-card {
+      min-width: 0;
+      overflow: hidden;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+    }
+    .movie-card:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(36, 32, 25, 0.09); }
+    .movie-card.active { border-color: var(--red); box-shadow: 0 0 0 2px rgba(201, 68, 80, 0.1); }
+    .poster-button {
+      display: block;
+      width: 100%;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+    .poster {
+      position: relative;
+      min-height: 250px;
+      aspect-ratio: 2 / 3;
+      overflow: hidden;
+      color: #fff;
+      isolation: isolate;
+    }
+    .poster::before,
+    .poster::after {
+      position: absolute;
+      content: "";
+      z-index: -1;
+    }
+    .poster::before {
+      inset: 0;
+      opacity: 0.28;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.09) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.07) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    .poster::after {
+      right: -35%;
+      bottom: -15%;
+      width: 95%;
+      aspect-ratio: 1;
+      border: 1px solid rgba(255,255,255,0.25);
+      border-radius: 50%;
+      box-shadow: 0 0 0 22px rgba(255,255,255,0.04), 0 0 0 64px rgba(255,255,255,0.03);
+    }
+    .poster.orbit {
+      background:
+        radial-gradient(circle at 72% 35%, #e4bb68 0 9%, #a97933 10% 11%, transparent 12%),
+        linear-gradient(155deg, #213b3d 0 45%, #102125 46% 100%);
+    }
+    .poster.orbit .poster-symbol {
+      position: absolute;
+      top: 23%;
+      left: 11%;
+      width: 62%;
+      height: 1px;
+      background: rgba(255, 239, 199, 0.72);
+      transform: rotate(-25deg);
+      box-shadow: 0 14px 0 rgba(255, 239, 199, 0.22), 0 28px 0 rgba(255, 239, 199, 0.1);
+    }
+    .poster.tide {
+      background:
+        radial-gradient(ellipse at 30% 35%, rgba(168, 220, 214, 0.78) 0 2%, transparent 3%),
+        linear-gradient(150deg, #1f5d67 0, #173645 52%, #0c1a27 100%);
+    }
+    .poster.tide .poster-symbol {
+      position: absolute;
+      inset: 20% -10% auto;
+      height: 52%;
+      border-top: 2px solid rgba(207, 240, 234, 0.5);
+      border-radius: 50%;
+      transform: rotate(-9deg);
+      box-shadow: 0 22px 0 -1px rgba(207, 240, 234, 0.17), 0 45px 0 -1px rgba(207, 240, 234, 0.08);
+    }
+    .poster.train {
+      background:
+        radial-gradient(circle at 76% 31%, #f2c46f 0 7%, #d68a33 8% 11%, transparent 12%),
+        linear-gradient(152deg, #681f2c 0 47%, #31141c 48% 100%);
+    }
+    .poster.train .poster-symbol {
+      position: absolute;
+      top: 20%;
+      right: 10%;
+      width: 62%;
+      height: 44%;
+      border-right: 1px solid rgba(255,255,255,0.28);
+      border-bottom: 1px solid rgba(255,255,255,0.2);
+      transform: skew(-12deg);
+    }
+    .poster.mountain {
+      background: linear-gradient(160deg, #768272 0 36%, #45594d 37% 67%, #24342d 68% 100%);
+    }
+    .poster.mountain .poster-symbol {
+      position: absolute;
+      right: -2%;
+      bottom: 25%;
+      width: 76%;
+      height: 46%;
+      background: rgba(10, 24, 18, 0.44);
+      clip-path: polygon(0 100%, 34% 20%, 48% 55%, 66% 0, 100% 100%);
+    }
+    .poster-rank {
+      position: absolute;
+      top: 13px;
+      left: 13px;
+      z-index: 2;
+      padding: 3px 7px;
+      color: #fff5dd;
+      background: rgba(12, 14, 17, 0.65);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.08em;
+    }
+    .poster-rating {
+      position: absolute;
+      top: 13px;
+      right: 13px;
+      z-index: 2;
+      padding: 4px 7px;
+      color: #2d2110;
+      background: #f3c562;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .poster-title {
+      position: absolute;
+      right: 16px;
+      bottom: 18px;
+      left: 16px;
+      z-index: 2;
+    }
+    .poster-title strong {
+      display: block;
+      font-size: clamp(18px, 2vw, 24px);
+      line-height: 1.15;
+      letter-spacing: 0.02em;
+    }
+    .poster-title span {
+      display: block;
+      margin-top: 6px;
+      color: rgba(255,255,255,0.7);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+    }
+    .movie-info { padding: 13px 14px 15px; }
+    .movie-info h3 {
+      margin: 0;
+      overflow: hidden;
+      font-size: 15px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .movie-meta {
+      display: flex;
+      gap: 7px;
+      margin-top: 5px;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .movie-meta span + span::before {
+      margin-right: 7px;
+      content: "·";
+      color: #b7b0a5;
+    }
+    .movie-action {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 11px;
+      margin-top: 11px;
+      border-top: 1px solid #ece7df;
+    }
+    .movie-action span { color: var(--muted); font-size: 10px; }
+    .movie-action button {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0;
+      color: var(--red);
+      background: transparent;
+      border: 0;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .session-section {
+      padding-top: 32px;
+      margin-top: 36px;
+      border-top: 1px solid #d6d0c5;
+    }
+    .section-heading {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .section-heading h3 {
+      margin: 0;
+      font-size: 20px;
+    }
+    .section-heading p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .date-tabs {
+      display: flex;
+      gap: 7px;
+      padding-bottom: 1px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .date-tabs::-webkit-scrollbar { display: none; }
+    .date-tab {
+      min-width: 82px;
+      padding: 7px 10px;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: 11px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .date-tab strong {
+      display: block;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .date-tab.active {
+      color: #fff;
+      background: var(--ink);
+      border-color: var(--ink);
+    }
+    .date-tab.active strong { color: #fff; }
+    .session-list {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .session-tile {
+      position: relative;
+      min-height: 94px;
+      padding: 14px;
+      text-align: left;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .session-tile:hover { border-color: var(--red); }
+    .session-tile:disabled { opacity: 0.5; cursor: not-allowed; }
+    .session-tile strong {
+      display: block;
+      font-family: var(--mono);
+      font-size: 21px;
+      line-height: 1.1;
+    }
+    .session-tile .session-hall {
+      display: block;
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .session-tile .session-price {
+      position: absolute;
+      right: 13px;
+      bottom: 12px;
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .session-tile .session-left {
+      position: absolute;
+      right: 13px;
+      top: 13px;
+      padding: 2px 6px;
+      color: var(--teal);
+      background: var(--teal-pale);
+      border-radius: 4px;
+      font-size: 9px;
+    }
+    .empty-state {
+      padding: 40px 20px;
+      color: var(--muted);
+      text-align: center;
+      background: rgba(255,255,255,0.45);
+      border: 1px dashed #cfc8bc;
+      border-radius: 8px;
+    }
+    .empty-state strong {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--text);
+      font-size: 15px;
+    }
+
+    .back-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .back-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0;
+      color: var(--muted);
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+    .back-button:hover { color: var(--text); }
+    .session-summary {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .summary-poster {
+      width: 48px;
+      height: 66px;
+      overflow: hidden;
+      flex: none;
+      border-radius: 5px;
+    }
+    .summary-poster .poster {
+      min-height: 0;
+      height: 100%;
+      aspect-ratio: auto;
+    }
+    .summary-poster .poster-title,
+    .summary-poster .poster-rank,
+    .summary-poster .poster-rating,
+    .summary-poster .poster-symbol { display: none; }
+    .summary-copy { min-width: 0; }
+    .summary-copy h3 { margin: 0; font-size: 18px; }
+    .summary-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px 14px;
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .summary-meta span { display: inline-flex; align-items: center; gap: 5px; }
+
+    .seat-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 310px;
+      gap: 18px;
+      align-items: start;
+    }
+    .seat-stage {
+      min-width: 0;
+      padding: clamp(16px, 3vw, 28px);
+      color: #eef0ed;
+      background: var(--ink);
+      border-radius: 8px;
+    }
+    .screen-wrap { margin-bottom: 28px; text-align: center; }
+    .screen {
+      width: min(78%, 570px);
+      height: 7px;
+      margin: 0 auto 8px;
+      background: #e5e3dc;
+      border-radius: 50%;
+      box-shadow: 0 5px 22px rgba(255, 247, 222, 0.26);
+    }
+    .screen-label {
+      color: #777b81;
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.23em;
+      text-transform: uppercase;
+    }
+    .seat-map {
+      width: 100%;
+      max-width: 100%;
+      padding: 2px 0 7px;
+      overflow-x: auto;
+      overscroll-behavior-inline: contain;
+    }
+    .seat-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 26px;
+      min-width: 520px;
+      margin-bottom: 7px;
+    }
+    .seat-block { display: flex; gap: 5px; }
+    .row-label {
+      width: 17px;
+      color: #6f737b;
+      font-family: var(--mono);
+      font-size: 9px;
+      text-align: center;
+    }
+    .seat {
+      display: grid;
+      width: 27px;
+      height: 25px;
+      padding: 0;
+      place-items: center;
+      color: #8d9096;
+      background: #30323a;
+      border: 1px solid #41444d;
+      border-radius: 5px 5px 3px 3px;
+      font-family: var(--mono);
+      font-size: 8px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+    .seat:hover:not(:disabled) { background: #454851; transform: translateY(-1px); }
+    .seat.selected {
+      color: #fff;
+      background: var(--red);
+      border-color: #e27b84;
+    }
+    .seat.sold {
+      color: #555861;
+      background: #1c1e23;
+      border-color: #26282e;
+      cursor: not-allowed;
+    }
+    .seat.locked {
+      color: #8a713f;
+      background: #463b28;
+      border-color: #5a4a30;
+      cursor: not-allowed;
+    }
+    .seat-legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 15px;
+      margin-top: 22px;
+      color: #90939a;
+      font-size: 9px;
+    }
+    .seat-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend-dot {
+      display: inline-block;
+      width: 12px;
+      height: 11px;
+      background: #30323a;
+      border: 1px solid #41444d;
+      border-radius: 3px 3px 2px 2px;
+    }
+    .legend-dot.selected { background: var(--red); border-color: #e27b84; }
+    .legend-dot.sold { background: #1c1e23; border-color: #26282e; }
+    .legend-dot.locked { background: #463b28; border-color: #5a4a30; }
+
+    .summary-card {
+      padding: 18px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .summary-card h3 {
+      margin: 0 0 15px;
+      font-size: 16px;
+    }
+    .summary-rule {
+      padding: 13px 0;
+      border-top: 1px solid #e7e1d7;
+    }
+    .summary-rule:first-of-type { border-top: 0; padding-top: 0; }
+    .summary-rule-label {
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .summary-rule-value {
+      margin-top: 4px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .seat-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 27px;
+      margin-top: 7px;
+    }
+    .seat-chip {
+      padding: 3px 7px;
+      color: var(--red);
+      background: var(--red-pale);
+      border: 1px solid #edcfd1;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 10px;
+    }
+    .summary-total {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding-top: 14px;
+      margin-top: 3px;
+      border-top: 1px solid #e7e1d7;
+    }
+    .summary-total span { color: var(--muted); font-size: 10px; }
+    .summary-total strong {
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 25px;
+      line-height: 1;
+    }
+    .summary-card .button { width: 100%; margin-top: 15px; }
+    .notice-line {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 9px;
+      text-align: center;
+    }
+
+    .order-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 17px;
+    }
+    .filter-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px;
+      background: #ded9cf;
+      border-radius: 7px;
+    }
+    .filter-tab {
+      min-height: 30px;
+      padding: 5px 11px;
+      color: var(--muted);
+      background: transparent;
+      border: 0;
+      border-radius: 5px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .filter-tab.active {
+      color: var(--text);
+      background: var(--paper);
+      box-shadow: 0 1px 3px rgba(34, 31, 27, 0.12);
+      font-weight: 700;
+    }
+    .order-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .order-card {
+      display: grid;
+      grid-template-columns: 70px minmax(0, 1.5fr) minmax(180px, 0.8fr) auto;
+      gap: 17px;
+      align-items: center;
+      padding: 15px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .order-poster { width: 58px; height: 82px; }
+    .order-poster .poster { min-height: 0; height: 100%; aspect-ratio: auto; border-radius: 5px; }
+    .order-poster .poster-title,
+    .order-poster .poster-rank,
+    .order-poster .poster-rating,
+    .order-poster .poster-symbol { display: none; }
+    .order-main { min-width: 0; }
+    .order-main h3 {
+      margin: 0;
+      overflow: hidden;
+      font-size: 15px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .order-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px 13px;
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .order-meta span { display: inline-flex; align-items: center; gap: 5px; }
+    .order-code {
+      margin-top: 10px;
+      color: #918b81;
+      font-family: var(--mono);
+      font-size: 9px;
+    }
+    .ticket-box {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .qr {
+      display: grid;
+      width: 52px;
+      height: 52px;
+      padding: 4px;
+      grid-template-columns: repeat(7, 1fr);
+      grid-template-rows: repeat(7, 1fr);
+      flex: none;
+      gap: 1px;
+      background: #fff;
+      border: 1px solid #d9d3ca;
+      border-radius: 4px;
+    }
+    .qr i { background: transparent; }
+    .qr i.on { background: #1d1e22; }
+    .ticket-copy { min-width: 0; }
+    .ticket-copy span {
+      display: block;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .ticket-copy strong {
+      display: block;
+      max-width: 130px;
+      margin-top: 3px;
+      overflow: hidden;
+      font-family: var(--mono);
+      font-size: 10px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .order-side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 9px;
+    }
+    .order-price {
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 19px;
+      font-weight: 700;
+    }
+    .order-actions { display: flex; gap: 6px; }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 23px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 9px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .status-badge.success { color: var(--success); background: #e5f1ec; }
+    .status-badge.warning { color: var(--warning); background: #f8ecd8; }
+    .status-badge.danger { color: var(--danger); background: #f7e5e7; }
+    .status-badge.neutral { color: #6c6b68; background: #ece9e3; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi-card {
+      padding: 16px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .kpi-icon {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      color: var(--red);
+      background: var(--red-pale);
+      border-radius: 6px;
+    }
+    .kpi-card:nth-child(2) .kpi-icon { color: var(--teal); background: var(--teal-pale); }
+    .kpi-card:nth-child(3) .kpi-icon { color: var(--gold); background: var(--gold-pale); }
+    .kpi-card:nth-child(4) .kpi-icon { color: var(--blue); background: #e7edf2; }
+    .kpi-value {
+      margin-top: 9px;
+      font-family: var(--mono);
+      font-size: 27px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .kpi-foot {
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .panel {
+      overflow: hidden;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 15px 17px;
+      border-bottom: 1px solid #e8e2d8;
+    }
+    .panel-head h3 { margin: 0; font-size: 14px; }
+    .panel-head p { margin: 3px 0 0; color: var(--muted); font-size: 9px; }
+    .panel-body { padding: 16px 17px; }
+    .occupancy-list { display: flex; flex-direction: column; gap: 15px; }
+    .occupancy-item {
+      display: grid;
+      grid-template-columns: 118px minmax(0, 1fr) 38px;
+      gap: 11px;
+      align-items: center;
+    }
+    .occupancy-name {
+      min-width: 0;
+      overflow: hidden;
+      font-size: 10px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .occupancy-name strong { display: block; font-size: 11px; }
+    .occupancy-name span { color: var(--muted); }
+    .bar-track {
+      height: 7px;
+      overflow: hidden;
+      background: #e5e0d7;
+      border-radius: 999px;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--teal);
+      border-radius: inherit;
+    }
+    .occupancy-value {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 10px;
+      text-align: right;
+    }
+    .quick-stack { display: flex; flex-direction: column; gap: 10px; }
+    .quick-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 11px;
+      background: #f3efe7;
+      border: 1px solid #e2dbd0;
+      border-radius: 6px;
+    }
+    .quick-item .kpi-icon { width: 32px; height: 32px; flex: none; }
+    .quick-copy { min-width: 0; }
+    .quick-copy strong { display: block; font-size: 11px; }
+    .quick-copy span { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; }
+    .table-wrap { overflow-x: auto; }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .data-table th {
+      padding: 10px 12px;
+      color: var(--muted);
+      background: #f0ece5;
+      border-bottom: 1px solid #ddd7cc;
+      font-weight: 600;
+      text-align: left;
+    }
+    .data-table td {
+      padding: 12px;
+      border-bottom: 1px solid #ece7de;
+      vertical-align: middle;
+    }
+    .data-table tr:last-child td { border-bottom: 0; }
+    .data-table tbody tr:hover { background: #fdfbf7; }
+    .table-primary { font-weight: 600; }
+    .table-secondary { margin-top: 3px; color: var(--muted); font-size: 9px; }
+    .table-actions { display: flex; gap: 5px; }
+    .admin-page-actions { display: flex; gap: 8px; }
+    .admin-filter-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .admin-filter-row .filter-tabs { background: #ded9cf; }
+    .movie-admin-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 13px;
+    }
+    .movie-admin-card {
+      display: grid;
+      grid-template-columns: 64px minmax(0, 1fr);
+      gap: 13px;
+      padding: 13px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .movie-admin-card .poster {
+      width: 64px;
+      height: 89px;
+      min-height: 0;
+      aspect-ratio: auto;
+      border-radius: 5px;
+    }
+    .movie-admin-card .poster-title,
+    .movie-admin-card .poster-rank,
+    .movie-admin-card .poster-rating,
+    .movie-admin-card .poster-symbol { display: none; }
+    .admin-movie-copy { min-width: 0; }
+    .admin-movie-copy h3 {
+      margin: 1px 0 5px;
+      overflow: hidden;
+      font-size: 13px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .admin-movie-copy p {
+      display: -webkit-box;
+      margin: 0 0 9px;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 9px;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+    .admin-movie-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .modal-root {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: grid;
+      padding: 18px;
+      place-items: center;
+      background: rgba(16, 17, 20, 0.66);
+      backdrop-filter: blur(5px);
+    }
+    .modal-root[hidden] { display: none; }
+    .modal {
+      width: min(100%, 660px);
+      max-height: min(88vh, 820px);
+      overflow: auto;
+      background: var(--paper);
+      border: 1px solid #e9e2d7;
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+    }
+    .modal.small { width: min(100%, 480px); }
+    .modal-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .modal-head h2 { margin: 0; font-size: 19px; }
+    .modal-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+    .modal-body { padding: 20px; }
+    .modal-foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 14px 20px;
+      background: #f4f0e8;
+      border-top: 1px solid var(--line);
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label {
+      color: #595852;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .field input,
+    .field select,
+    .field textarea {
+      width: 100%;
+      min-height: 39px;
+      padding: 8px 10px;
+      color: var(--text);
+      background: #fff;
+      border: 1px solid #d6d0c5;
+      border-radius: 5px;
+    }
+    .field textarea { min-height: 78px; resize: vertical; }
+    .field-hint { color: var(--muted); font-size: 9px; }
+    .pay-summary {
+      padding: 15px;
+      margin-bottom: 15px;
+      background: #f1ede5;
+      border: 1px solid #e0d9ce;
+      border-radius: 7px;
+    }
+    .pay-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 5px 0;
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .pay-line strong { color: var(--text); font-size: 11px; }
+    .pay-total {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding-top: 12px;
+      margin-top: 8px;
+      border-top: 1px solid #d9d2c7;
+    }
+    .pay-total span { color: var(--muted); font-size: 10px; }
+    .pay-total strong {
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 28px;
+      line-height: 1;
+    }
+    .mock-pay {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px;
+      background: #fff;
+      border: 1px solid #d9d3c9;
+      border-radius: 7px;
+    }
+    .mock-pay-icon {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      place-items: center;
+      flex: none;
+      color: #fff;
+      background: var(--teal);
+      border-radius: 7px;
+    }
+    .mock-pay-copy strong { display: block; font-size: 12px; }
+    .mock-pay-copy span { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; }
+    .ticket-large {
+      position: relative;
+      padding: 21px;
+      overflow: hidden;
+      color: #f5f2e9;
+      background: var(--ink);
+      border-radius: 8px;
+    }
+    .ticket-large::before {
+      position: absolute;
+      top: -70px;
+      right: -30px;
+      width: 180px;
+      height: 180px;
+      content: "";
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 50%;
+      box-shadow: 0 0 0 28px rgba(255,255,255,0.03), 0 0 0 55px rgba(255,255,255,0.02);
+    }
+    .ticket-large .eyebrow { color: #e8b356; }
+    .ticket-large h3 { position: relative; margin: 4px 0 8px; font-size: 24px; }
+    .ticket-large p { position: relative; margin: 0; color: #9fa0a5; font-size: 10px; }
+    .ticket-data {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 15px;
+      align-items: end;
+      padding-top: 18px;
+      margin-top: 18px;
+      border-top: 1px dashed #44464e;
+    }
+    .ticket-data-row { margin-top: 8px; }
+    .ticket-data-row span { display: block; color: #8f9197; font-size: 9px; }
+    .ticket-data-row strong { display: block; margin-top: 2px; font-size: 11px; }
+    .ticket-data code {
+      display: block;
+      margin-top: 4px;
+      color: #e9c16c;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .ticket-qr {
+      display: grid;
+      width: 92px;
+      height: 92px;
+      padding: 7px;
+      grid-template-columns: repeat(9, 1fr);
+      grid-template-rows: repeat(9, 1fr);
+      gap: 1px;
+      background: #fff;
+      border-radius: 5px;
+    }
+    .ticket-qr i { background: transparent; }
+    .ticket-qr i.on { background: #16171a; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      z-index: 130;
+      max-width: min(90vw, 430px);
+      padding: 10px 14px;
+      color: #fff;
+      background: #22242a;
+      border: 1px solid #3b3e47;
+      border-radius: 6px;
+      box-shadow: 0 10px 32px rgba(16, 17, 20, 0.22);
+      font-size: 11px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 10px);
+      transition: opacity 160ms ease, transform 160ms ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.error { background: #5b2429; border-color: #7d343b; }
+
+    @media (max-width: 1100px) {
+      .movie-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .session-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dashboard-grid { grid-template-columns: 1fr; }
+      .movie-admin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .order-card { grid-template-columns: 62px minmax(0, 1fr) auto; }
+      .ticket-box { grid-column: 2; }
+      .order-side { grid-row: 1 / span 2; grid-column: 3; }
+    }
+
+    @media (max-width: 860px) {
+      .app-shell { display: block; }
+      .sidebar {
+        position: sticky;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 10px 12px;
+        width: 100%;
+        height: auto;
+        padding: 12px 14px;
+      }
+      .brand { padding: 0; }
+      .brand-mark { width: 33px; height: 33px; }
+      .role-switch { width: 188px; margin: 0; align-self: center; }
+      .side-label, .sidebar-foot { display: none; }
+      .side-nav {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        gap: 5px;
+        overflow-x: auto;
+      }
+      .nav-button { width: auto; min-height: 34px; padding: 6px 10px; white-space: nowrap; }
+      .nav-button.active { box-shadow: inset 0 -2px 0 var(--red); }
+      .nav-button .nav-count { display: none; }
+      .topbar { min-height: 65px; }
+      .content { padding-top: 24px; }
+      .seat-layout { grid-template-columns: 1fr; }
+      .summary-card { position: static; }
+      .order-card { grid-template-columns: 56px minmax(0, 1fr); }
+      .order-poster { width: 48px; height: 69px; }
+      .ticket-box { grid-column: 2; }
+      .order-side {
+        grid-row: auto;
+        grid-column: 1 / -1;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 10px;
+        border-top: 1px solid #e8e2d8;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar { padding: 11px 15px; }
+      .topbar-title p { display: none; }
+      .demo-chip { display: none; }
+      .content { padding: 20px 14px 50px; }
+      .page-heading { align-items: flex-start; flex-direction: column; gap: 10px; }
+      .page-heading .heading-note { text-align: left; }
+      .movie-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .movie-info { padding: 10px; }
+      .poster { min-height: 196px; }
+      .movie-meta span:last-child { display: none; }
+      .session-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .section-heading { align-items: flex-start; flex-direction: column; }
+      .date-tabs { width: 100%; }
+      .date-tab { flex: 0 0 auto; }
+      .session-summary { align-items: flex-start; }
+      .summary-poster { width: 42px; height: 58px; }
+      .seat-stage { padding: 14px 8px; }
+      .seat-row { justify-content: flex-start; min-width: 500px; }
+      .seat-map { padding-left: 10px; }
+      .seat-legend { gap: 10px; }
+      .order-toolbar { align-items: flex-start; flex-direction: column; }
+      .filter-tabs { width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+      .filter-tab { flex: 0 0 auto; }
+      .kpi-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+      .kpi-card { padding: 12px; }
+      .kpi-value { font-size: 22px; }
+      .movie-admin-grid { grid-template-columns: 1fr; }
+      .form-grid { grid-template-columns: 1fr; }
+      .field.full { grid-column: auto; }
+      .modal-root { padding: 10px; }
+      .modal-body { padding: 16px; }
+      .modal-head, .modal-foot { padding-right: 16px; padding-left: 16px; }
+      .ticket-data { grid-template-columns: 1fr; }
+      .ticket-qr { width: 78px; height: 78px; }
+      .occupancy-item { grid-template-columns: 95px minmax(0, 1fr) 34px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="modal-root" class="modal-root" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script>
+    (() => {
+      "use strict";
+
+      const APP_VERSION = 1;
+      const STORAGE_KEY = "xinghe-cinema-demo-v1";
+      const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+      const ICONS = {
+        film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4"/>',
+        ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
+        dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+        calendar: '<path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+        clapper: '<path d="M4 11v9h16v-9"/><path d="m4 11 2-7 14 3-2 4H4Z"/><path d="m7.5 4.5 1.5 5M12 5.5l1.5 5"/>',
+        chart: '<path d="M3 3v18h18"/><path d="M7 16v-3M12 16V8M17 16v-5"/>',
+        mapPin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+        clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+        users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+        armchair: '<path d="M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3"/><path d="M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v2H7v-2a2 2 0 0 0-4 0Z"/><path d="M5 18v2M19 18v2"/>',
+        creditCard: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
+        x: '<path d="M18 6 6 18M6 6l12 12"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>',
+        check: '<path d="m20 6-11 11-5-5"/>',
+        undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+        search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+        chevronRight: '<path d="m9 18 6-6-6-6"/>',
+        chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+        wallet: '<path d="M20 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15v14H5a2 2 0 0 1-2-2V5"/><path d="M16 13h2"/>',
+        rotate: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+        monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
+        receipt: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2Z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+        ticketCheck: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="m9 12 2 2 4-5"/>',
+        eye: '<path d="M2.1 12a10.9 10.9 0 0 1 19.8 0 10.9 10.9 0 0 1-19.8 0Z"/><circle cx="12" cy="12" r="3"/>',
+        trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>'
+      };
+
+      function icon(name, className = "icon") {
+        return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.film}</svg>`;
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#039;"
+        })[char]);
+      }
+
+      function money(value) {
+        return `¥${Number(value || 0).toFixed(2)}`;
+      }
+
+      function dateAt(offset) {
+        const date = new Date();
+        date.setHours(12, 0, 0, 0);
+        date.setDate(date.getDate() + offset);
+        return toIsoDate(date);
+      }
+
+      function toIsoDate(date) {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+        return `${year}-${month}-${day}`;
+      }
+
+      function parseDate(iso) {
+        return new Date(`${iso}T12:00:00`);
+      }
+
+      function humanDate(iso) {
+        const date = parseDate(iso);
+        return `${date.getMonth() + 1}月${date.getDate()}日`;
+      }
+
+      function fullHumanDate(iso) {
+        const date = parseDate(iso);
+        return `${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAYS[date.getDay()]}`;
+      }
+
+      function uid(prefix) {
+        return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      function createOrderNo() {
+        const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+        return `XH${stamp}${String(Math.floor(Math.random() * 900) + 100)}`;
+      }
+
+      function reserveSeats(hall, seed) {
+        const total = hall.rows * hall.cols;
+        const count = Math.max(8, Math.round(total * (0.12 + (seed % 4) * 0.025)));
+        const used = new Set();
+        const seats = [];
+        let cursor = (seed * 17 + 5) % total;
+        while (seats.length < count) {
+          cursor = (cursor + 13 + seed) % total;
+          if (used.has(cursor)) cursor = (cursor + 1) % total;
+          used.add(cursor);
+          const row = Math.floor(cursor / hall.cols);
+          const col = (cursor % hall.cols) + 1;
+          seats.push(`${String.fromCharCode(65 + row)}${col}`);
+        }
+        return seats;
+      }
+
+      function seedState() {
+        const movies = [
+          {
+            id: 1,
+            title: "远星回声",
+            english: "Echoes of the Far Star",
+            genre: "科幻 / 冒险",
+            duration: 128,
+            rating: "9.1",
+            director: "顾言",
+            description: "一支深空测绘队收到来自废弃空间站的重复信号，并发现信号来自尚未发生的未来。",
+            poster: "orbit",
+            status: 1
+          },
+          {
+            id: 2,
+            title: "潮汐之后",
+            english: "After the Tide",
+            genre: "剧情 / 家庭",
+            duration: 112,
+            rating: "8.7",
+            director: "林若",
+            description: "海港小城即将迁离，一位气象观测员在最后一次涨潮前寻找失联多年的家人。",
+            poster: "tide",
+            status: 1
+          },
+          {
+            id: 3,
+            title: "夜班列车",
+            english: "The Night Train",
+            genre: "悬疑 / 犯罪",
+            duration: 118,
+            rating: "8.8",
+            director: "周放",
+            description: "末班列车驶过终点站，五名陌生乘客发现彼此都与一桩旧案有关。",
+            poster: "train",
+            status: 1
+          },
+          {
+            id: 4,
+            title: "山河入梦",
+            english: "Mountains in a Dream",
+            genre: "纪录 / 人文",
+            duration: 96,
+            rating: "9.0",
+            director: "陈屿",
+            description: "三位摄影师沿着一条消失中的山路，记录沿途村落最后一个冬季。",
+            poster: "mountain",
+            status: 1
+          }
+        ];
+
+        const halls = [
+          { id: 1, name: "1号厅", type: "激光厅", rows: 8, cols: 14 },
+          { id: 2, name: "IMAX厅", type: "IMAX", rows: 9, cols: 16 },
+          { id: 3, name: "星空厅", type: "VIP", rows: 6, cols: 12 }
+        ];
+
+        const schedules = [
+          { id: 101, movieId: 1, hallId: 1, date: dateAt(1), time: "19:30", price: 45, language: "原声", format: "2D", status: "ON" },
+          { id: 102, movieId: 1, hallId: 2, date: dateAt(1), time: "20:10", price: 68, language: "国语", format: "IMAX", status: "ON" },
+          { id: 103, movieId: 2, hallId: 1, date: dateAt(1), time: "14:20", price: 39, language: "国语", format: "2D", status: "ON" },
+          { id: 104, movieId: 2, hallId: 3, date: dateAt(2), time: "16:00", price: 52, language: "国语", format: "VIP", status: "ON" },
+          { id: 105, movieId: 3, hallId: 2, date: dateAt(1), time: "21:40", price: 62, language: "原声", format: "IMAX", status: "ON" },
+          { id: 106, movieId: 3, hallId: 1, date: dateAt(2), time: "18:50", price: 43, language: "国语", format: "2D", status: "ON" },
+          { id: 107, movieId: 4, hallId: 3, date: dateAt(1), time: "10:30", price: 48, language: "国语", format: "VIP", status: "ON" },
+          { id: 108, movieId: 4, hallId: 1, date: dateAt(2), time: "13:40", price: 36, language: "国语", format: "2D", status: "ON" }
+        ];
+
+        const reservedSeats = {};
+        schedules.forEach((schedule, index) => {
+          const hall = halls.find((item) => item.id === schedule.hallId);
+          reservedSeats[schedule.id] = reserveSeats(hall, index + 2);
+        });
+
+        const seedOrder = {
+          id: "order_seed_1",
+          orderNo: "XH20261202000183",
+          movieId: 1,
+          scheduleId: 101,
+          status: "PAID",
+          seats: ["D5", "D6"],
+          amount: 90,
+          ticketCode: "TK-7A93-5C21",
+          createdAt: new Date(Date.now() - 86400000).toISOString(),
+          paidAt: new Date(Date.now() - 86300000).toISOString()
+        };
+        reservedSeats[101].push(...seedOrder.seats);
+
+        return {
+          version: APP_VERSION,
+          role: "user",
+          userView: "movies",
+          adminView: "overview",
+          selectedMovieId: 1,
+          userDate: dateAt(1),
+          activeScheduleId: null,
+          selectedSeats: [],
+          pendingOrderId: null,
+          orderFilter: "ALL",
+          adminOrderFilter: "ALL",
+          movies,
+          halls,
+          schedules,
+          reservedSeats,
+          orders: [seedOrder]
+        };
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return seedState();
+          const parsed = JSON.parse(raw);
+          if (parsed.version !== APP_VERSION || !Array.isArray(parsed.movies)) return seedState();
+          return { ...seedState(), ...parsed };
+        } catch {
+          return seedState();
+        }
+      }
+
+      let state = loadState();
+      let toastTimer = null;
+      let lastFocusedElement = null;
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch {
+          showToast("浏览器无法保存演示数据", "error");
+        }
+      }
+
+      function movieById(id) {
+        return state.movies.find((movie) => movie.id === Number(id));
+      }
+
+      function hallById(id) {
+        return state.halls.find((hall) => hall.id === Number(id));
+      }
+
+      function scheduleById(id) {
+        return state.schedules.find((schedule) => schedule.id === Number(id));
+      }
+
+      function orderById(id) {
+        return state.orders.find((order) => order.id === id);
+      }
+
+      function orderedSchedules() {
+        return [...state.schedules].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+      }
+
+      function scheduleMovie(schedule) {
+        return movieById(schedule.movieId);
+      }
+
+      function scheduleHall(schedule) {
+        return hallById(schedule.hallId);
+      }
+
+      function remainingSeats(schedule) {
+        const hall = scheduleHall(schedule);
+        if (!hall) return 0;
+        return Math.max(0, hall.rows * hall.cols - (state.reservedSeats[schedule.id] || []).length);
+      }
+
+      function statusBadge(status) {
+        const map = {
+          PENDING: ["待支付", "warning"],
+          PAID: ["已支付", "success"],
+          CANCELED: ["已取消", "neutral"],
+          REFUNDED: ["已退款", "danger"]
+        };
+        const item = map[status] || [status, "neutral"];
+        return `<span class="status-badge ${item[1]}">${item[0]}</span>`;
+      }
+
+      function posterMarkup(movie, index = 0) {
+        return `
+          <div class="poster ${escapeHtml(movie.poster)}">
+            <span class="poster-symbol" aria-hidden="true"></span>
+            <span class="poster-rank">NO.${String(index + 1).padStart(2, "0")}</span>
+            <span class="poster-rating">${escapeHtml(movie.rating)}</span>
+            <div class="poster-title">
+              <strong>${escapeHtml(movie.title)}</strong>
+              <span>${escapeHtml(movie.english)}</span>
+            </div>
+          </div>
+        `;
+      }
+
+      function qrMarkup(code, size = 7, className = "qr") {
+        let hash = 0;
+        for (let i = 0; i < code.length; i += 1) hash = ((hash << 5) - hash + code.charCodeAt(i)) | 0;
+        const cells = [];
+        for (let i = 0; i < size * size; i += 1) {
+          hash = (hash * 1103515245 + 12345) | 0;
+          const finder = (i < size * 2) || (i % size < 2) || (i >= size * size - size * 2) || (i % size >= size - 2);
+          cells.push(`<i class="${finder || (hash & 3) === 0 ? "on" : ""}"></i>`);
+        }
+        return `<div class="${className}" role="img" aria-label="演示票据二维码">${cells.join("")}</div>`;
+      }
+
+      function showToast(message, type = "") {
+        const toast = document.getElementById("toast");
+        clearTimeout(toastTimer);
+        toast.textContent = message;
+        toast.className = `toast ${type}`.trim();
+        requestAnimationFrame(() => toast.classList.add("show"));
+        toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+      }
+
+      function showModal(content, small = false) {
+        const root = document.getElementById("modal-root");
+        lastFocusedElement = document.activeElement;
+        root.innerHTML = content.replace("<div class=\"modal", `<div class="modal${small ? " small" : ""}`);
+        root.hidden = false;
+        document.body.style.overflow = "hidden";
+        requestAnimationFrame(() => {
+          const modal = root.querySelector(".modal");
+          if (modal) {
+            modal.setAttribute("tabindex", "-1");
+            modal.focus();
+          }
+        });
+      }
+
+      function closeModal() {
+        const root = document.getElementById("modal-root");
+        root.hidden = true;
+        root.innerHTML = "";
+        document.body.style.overflow = "";
+        if (lastFocusedElement && document.contains(lastFocusedElement)) lastFocusedElement.focus();
+      }
+
+      function pageMeta() {
+        if (state.role === "admin") {
+          return {
+            overview: ["运营概览", "影院经营数据与待处理事项"],
+            schedules: ["排片管理", "影片、影厅、场次与可售座位"],
+            movies: ["影片管理", "影片资料与上架状态"],
+            orders: ["订单管理", "订单、支付与退款状态"]
+          }[state.adminView] || ["运营概览", "影院经营数据与待处理事项"];
+        }
+        return {
+          movies: ["正在热映", "选择影片、场次和座位"],
+          orders: ["我的订单", "电子票、支付与退改记录"],
+          seats: ["选择座位", "确认场次和座位后创建订单"]
+        }[state.userView] || ["正在热映", "选择影片、场次和座位"];
+      }
+
+      function sidebarMarkup() {
+        const userNav = [
+          { view: "movies", label: "选座购票", icon: "film" },
+          { view: "orders", label: "我的订单", icon: "ticket" }
+        ];
+        const adminNav = [
+          { view: "overview", label: "运营概览", icon: "dashboard" },
+          { view: "schedules", label: "排片管理", icon: "calendar" },
+          { view: "movies", label: "影片管理", icon: "clapper" },
+          { view: "orders", label: "订单管理", icon: "receipt" }
+        ];
+        const nav = state.role === "admin" ? adminNav : userNav;
+        const activeView = state.role === "admin" ? state.adminView : state.userView;
+        const pendingCount = state.orders.filter((order) => order.status === "PENDING").length;
+        const navMarkup = nav.map((item) => `
+          <button class="nav-button ${activeView === item.view ? "active" : ""}"
+                  data-action="${state.role === "admin" ? "admin-view" : "user-view"}"
+                  data-view="${item.view}">
+            ${icon(item.icon)}
+            <span>${item.label}</span>
+            ${state.role === "user" && item.view === "orders" && pendingCount ? `<span class="nav-count">${pendingCount}</span>` : ""}
+          </button>
+        `).join("");
+
+        return `
+          <aside class="sidebar">
+            <div class="brand">
+              <div class="brand-mark">XH</div>
+              <div>
+                <p class="brand-name">星河影院</p>
+                <div class="brand-sub">Cinema Ticketing</div>
+              </div>
+            </div>
+            <div class="role-switch" aria-label="身份切换">
+              <button class="role-option ${state.role === "user" ? "active" : ""}" data-action="role" data-role="user">用户购票</button>
+              <button class="role-option ${state.role === "admin" ? "active" : ""}" data-action="role" data-role="admin">管理后台</button>
+            </div>
+            <div class="side-label">${state.role === "admin" ? "Management" : "My Cinema"}</div>
+            <nav class="side-nav">${navMarkup}</nav>
+            <div class="sidebar-foot">
+              <div class="cinema-location">
+                ${icon("mapPin")}
+                <div><strong>星河影城 · 红谷滩店</strong>南昌市红谷滩区星河路 1 号</div>
+              </div>
+              <button class="text-button" data-action="reset-demo">${icon("rotate", "icon icon-sm")}恢复演示数据</button>
+            </div>
+          </aside>
+        `;
+      }
+
+      function topbarMarkup(meta) {
+        return `
+          <header class="topbar">
+            <div class="topbar-title">
+              <h1>${escapeHtml(meta[0])}</h1>
+              <p>${escapeHtml(meta[1])}</p>
+            </div>
+            <div class="top-actions">
+              <span class="demo-chip">前端交互原型</span>
+              <span class="avatar" title="${state.role === "admin" ? "影院管理员" : "用户 林然"}">${state.role === "admin" ? "管" : "林"}</span>
+            </div>
+          </header>
+        `;
+      }
+
+      function appShellMarkup(meta, content) {
+        return `
+          <div class="app-shell">
+            ${sidebarMarkup()}
+            <div class="workspace">
+              ${topbarMarkup(meta)}
+              <main class="content">${content}</main>
+            </div>
+          </div>
+        `;
+      }
+
+      function movieCard(movie, index) {
+        const count = state.schedules.filter((schedule) => schedule.movieId === movie.id && schedule.status === "ON").length;
+        return `
+          <article class="movie-card ${state.selectedMovieId === movie.id ? "active" : ""}">
+            <button class="poster-button" data-action="select-movie" data-id="${movie.id}" aria-pressed="${state.selectedMovieId === movie.id}" aria-label="查看 ${escapeHtml(movie.title)} 场次">
+              ${posterMarkup(movie, index)}
+            </button>
+            <div class="movie-info">
+              <h3>${escapeHtml(movie.title)}</h3>
+              <div class="movie-meta">
+                <span>${escapeHtml(movie.genre)}</span>
+                <span>${movie.duration}分钟</span>
+                <span>${escapeHtml(movie.director)}</span>
+              </div>
+              <div class="movie-action">
+                <span>${count} 个场次</span>
+                <button data-action="select-movie" data-id="${movie.id}">查看场次 ${icon("chevronRight", "icon icon-sm")}</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }
+
+      function dateTabsMarkup(selectedMovie) {
+        const dates = [...new Set(state.schedules
+          .filter((schedule) => schedule.movieId === selectedMovie.id && schedule.status === "ON")
+          .map((schedule) => schedule.date))].sort();
+        if (!dates.length) return "";
+        if (!dates.includes(state.userDate)) state.userDate = dates[0];
+        return dates.map((date) => `
+          <button class="date-tab ${state.userDate === date ? "active" : ""}" data-action="select-date" data-date="${date}">
+            <strong>${humanDate(date)}</strong>
+            ${WEEKDAYS[parseDate(date).getDay()]}
+          </button>
+        `).join("");
+      }
+
+      function sessionTilesMarkup(selectedMovie) {
+        const schedules = orderedSchedules().filter((schedule) => (
+          schedule.movieId === selectedMovie.id
+          && schedule.date === state.userDate
+          && schedule.status === "ON"
+        ));
+        if (!schedules.length) {
+          return `<div class="empty-state"><strong>当前日期暂无场次</strong>请切换其他日期查看。</div>`;
+        }
+        return schedules.map((schedule) => {
+          const hall = scheduleHall(schedule);
+          const left = remainingSeats(schedule);
+          return `
+            <button class="session-tile" data-action="open-session" data-id="${schedule.id}" ${left === 0 ? "disabled" : ""}>
+              <span class="session-left">余 ${left} 座</span>
+              <strong>${escapeHtml(schedule.time)}</strong>
+              <span class="session-hall">${escapeHtml(hall?.name || "影厅")} · ${escapeHtml(schedule.format)} · ${escapeHtml(schedule.language)}</span>
+              <span class="session-price">${money(schedule.price)}</span>
+            </button>
+          `;
+        }).join("");
+      }
+
+      function renderUserMovies() {
+        const visibleMovies = state.movies.filter((movie) => movie.status === 1);
+        const selectedMovie = visibleMovies.find((movie) => movie.id === state.selectedMovieId) || visibleMovies[0];
+        if (!selectedMovie) {
+          return `<div class="empty-state"><strong>暂无正在上映的影片</strong>请切换到管理端添加影片。</div>`;
+        }
+        state.selectedMovieId = selectedMovie.id;
+        const todaySchedules = state.schedules.filter((schedule) => schedule.status === "ON" && schedule.date === dateAt(1)).length;
+        return `
+          <section class="page-heading">
+            <div>
+              <p class="eyebrow">Now Showing / 2027</p>
+              <h2>今日银幕</h2>
+              <div class="heading-meta">
+                <span>${icon("film", "icon icon-sm")}${visibleMovies.length} 部影片</span>
+                <span>${icon("calendar", "icon icon-sm")}${todaySchedules} 个明日场次</span>
+                <span>${icon("mapPin", "icon icon-sm")}红谷滩店</span>
+              </div>
+            </div>
+            <p class="heading-note">选择影片后查看可选场次，再进入座位图完成下单与模拟支付。</p>
+          </section>
+          <section class="movie-grid" aria-label="正在热映影片">
+            ${visibleMovies.map(movieCard).join("")}
+          </section>
+          <section class="session-section">
+            <div class="section-heading">
+              <div>
+                <h3>${escapeHtml(selectedMovie.title)} · 场次</h3>
+                <p>${escapeHtml(selectedMovie.description)}</p>
+              </div>
+              <div class="date-tabs">${dateTabsMarkup(selectedMovie)}</div>
+            </div>
+            <div class="session-list">${sessionTilesMarkup(selectedMovie)}</div>
+          </section>
+        `;
+      }
+
+      function seatClass(code, reserved) {
+        if (state.selectedSeats.includes(code)) return "selected";
+        if (reserved.includes(code)) return "sold";
+        return "";
+      }
+
+      function seatMapMarkup(hall, reserved) {
+        const rows = [];
+        const split = Math.ceil(hall.cols / 2);
+        for (let rowIndex = 0; rowIndex < hall.rows; rowIndex += 1) {
+          const rowName = String.fromCharCode(65 + rowIndex);
+          const first = [];
+          const second = [];
+          for (let col = 1; col <= hall.cols; col += 1) {
+            const code = `${rowName}${col}`;
+            const stateClass = seatClass(code, reserved);
+            const disabled = reserved.includes(code) ? "disabled" : "";
+            const label = reserved.includes(code) ? "已售" : state.selectedSeats.includes(code) ? "已选" : "可选";
+            const button = `<button class="seat ${stateClass}" data-action="toggle-seat" data-code="${code}" ${disabled} title="${code} ${label}" aria-label="${code} ${label}" aria-pressed="${state.selectedSeats.includes(code)}">${col}</button>`;
+            if (col <= split) first.push(button);
+            else second.push(button);
+          }
+          rows.push(`
+            <div class="seat-row">
+              <span class="row-label">${rowName}</span>
+              <div class="seat-block">${first.join("")}</div>
+              <div class="seat-block">${second.join("")}</div>
+            </div>
+          `);
+        }
+        return rows.join("");
+      }
+
+      function renderUserSeats() {
+        const schedule = scheduleById(state.activeScheduleId);
+        if (!schedule) {
+          state.userView = "movies";
+          return renderUserMovies();
+        }
+        const movie = scheduleMovie(schedule);
+        const hall = scheduleHall(schedule);
+        const reserved = state.reservedSeats[schedule.id] || [];
+        const total = state.selectedSeats.length * schedule.price;
+        return `
+          <div class="back-row">
+            <button class="back-button" data-action="user-view" data-view="movies">${icon("chevronLeft", "icon icon-sm")}返回影片与场次</button>
+            <span class="status-badge success">座位实时演示</span>
+          </div>
+          <section class="session-summary">
+            <div class="summary-poster">${posterMarkup(movie)}</div>
+            <div class="summary-copy">
+              <h3>${escapeHtml(movie.title)}</h3>
+              <div class="summary-meta">
+                <span>${icon("calendar", "icon icon-sm")}${fullHumanDate(schedule.date)}</span>
+                <span>${icon("clock", "icon icon-sm")}${escapeHtml(schedule.time)}</span>
+                <span>${icon("monitor", "icon icon-sm")}${escapeHtml(hall?.name || "")} · ${escapeHtml(schedule.format)}</span>
+                <span>${icon("armchair", "icon icon-sm")}余 ${remainingSeats(schedule)} 座</span>
+              </div>
+            </div>
+          </section>
+          <div class="seat-layout">
+            <section class="seat-stage" aria-label="影厅座位图">
+              <div class="screen-wrap">
+                <div class="screen"></div>
+                <div class="screen-label">Screen</div>
+              </div>
+              <div class="seat-map">${seatMapMarkup(hall, reserved)}</div>
+              <div class="seat-legend">
+                <span><i class="legend-dot"></i>可选</span>
+                <span><i class="legend-dot selected"></i>已选</span>
+                <span><i class="legend-dot sold"></i>已售</span>
+                <span><i class="legend-dot locked"></i>锁定</span>
+              </div>
+            </section>
+            <aside class="summary-card">
+              <h3>订单预览</h3>
+              <div class="summary-rule">
+                <div class="summary-rule-label">已选座位</div>
+                <div class="seat-chips">
+                  ${state.selectedSeats.length
+                    ? state.selectedSeats.map((seat) => `<span class="seat-chip">${escapeHtml(seat)}</span>`).join("")
+                    : '<span style="color:var(--muted);font-size:10px;">请从座位图选择，最多 4 个</span>'}
+                </div>
+              </div>
+              <div class="summary-rule">
+                <div class="summary-rule-label">票价</div>
+                <div class="summary-rule-value">${money(schedule.price)} / 张</div>
+              </div>
+              <div class="summary-total">
+                <span>合计</span>
+                <strong>${money(total)}</strong>
+              </div>
+              <button class="button primary" data-action="create-order" ${state.selectedSeats.length ? "" : "disabled"}>
+                ${icon("ticketCheck")}创建订单
+              </button>
+              <div class="notice-line">订单创建后座位锁定，15 分钟内完成模拟支付</div>
+            </aside>
+          </div>
+        `;
+      }
+
+      function renderOrderCard(order) {
+        const movie = movieById(order.movieId);
+        const schedule = scheduleById(order.scheduleId);
+        const hall = scheduleHall(schedule);
+        const paid = order.status === "PAID";
+        return `
+          <article class="order-card">
+            <div class="order-poster">${posterMarkup(movie)}</div>
+            <div class="order-main">
+              <h3>${escapeHtml(movie.title)}</h3>
+              <div class="order-meta">
+                <span>${icon("calendar", "icon icon-sm")}${schedule ? fullHumanDate(schedule.date) : "已下架"}</span>
+                <span>${icon("clock", "icon icon-sm")}${schedule?.time || "--:--"}</span>
+                <span>${icon("monitor", "icon icon-sm")}${escapeHtml(hall?.name || "影厅")}</span>
+                <span>${icon("armchair", "icon icon-sm")}${order.seats.join(" / ")}</span>
+              </div>
+              <div class="order-code">订单号 ${escapeHtml(order.orderNo)}</div>
+            </div>
+            <div class="ticket-box">
+              ${paid ? `
+                ${qrMarkup(order.ticketCode || order.orderNo, 7)}
+                <div class="ticket-copy">
+                  <span>电子票码</span>
+                  <strong>${escapeHtml(order.ticketCode || "待生成")}</strong>
+                </div>
+              ` : `<div class="ticket-copy"><span>票据状态</span><strong>${order.status === "PENDING" ? "等待支付后生成" : "票据不可用"}</strong></div>`}
+            </div>
+            <div class="order-side">
+              <div>
+                ${statusBadge(order.status)}
+                <div class="order-price">${money(order.amount)}</div>
+              </div>
+              <div class="order-actions">
+                ${order.status === "PENDING" ? `
+                  <button class="button small primary" data-action="pay-order" data-id="${order.id}">支付</button>
+                  <button class="button small ghost" data-action="cancel-order" data-id="${order.id}">取消</button>
+                ` : ""}
+                ${order.status === "PAID" ? `
+                  <button class="button small" data-action="show-ticket" data-id="${order.id}">${icon("eye", "icon icon-sm")}票据</button>
+                  <button class="button small ghost" data-action="refund-order" data-id="${order.id}">退票</button>
+                ` : ""}
+              </div>
+            </div>
+          </article>
+        `;
+      }
+
+      function renderUserOrders() {
+        const filters = [
+          ["ALL", "全部"],
+          ["PENDING", "待支付"],
+          ["PAID", "已支付"],
+          ["REFUNDED", "已退款"]
+        ];
+        const orders = [...state.orders].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .filter((order) => state.orderFilter === "ALL" || order.status === state.orderFilter);
+        return `
+          <section class="page-heading">
+            <div>
+              <p class="eyebrow">My Tickets</p>
+              <h2>电影票与订单</h2>
+              <div class="heading-meta">
+                <span>${icon("ticket", "icon icon-sm")}共 ${state.orders.length} 笔订单</span>
+                <span>${icon("wallet", "icon icon-sm")}累计 ${money(state.orders.filter((order) => order.status === "PAID").reduce((sum, order) => sum + order.amount, 0))}</span>
+              </div>
+            </div>
+            <button class="button dark" data-action="user-view" data-view="movies">${icon("film")}继续购票</button>
+          </section>
+          <div class="order-toolbar">
+            <div class="filter-tabs">
+              ${filters.map(([value, label]) => `<button class="filter-tab ${state.orderFilter === value ? "active" : ""}" data-action="order-filter" data-value="${value}">${label}</button>`).join("")}
+            </div>
+            <span style="color:var(--muted);font-size:10px;">支付与退票均为演示状态</span>
+          </div>
+          <div class="order-list">
+            ${orders.length ? orders.map(renderOrderCard).join("") : `<div class="empty-state"><strong>当前筛选下没有订单</strong>完成一次选座购票后会显示在这里。</div>`}
+          </div>
+        `;
+      }
+
+      function renderUser() {
+        if (state.userView === "orders") return renderUserOrders();
+        if (state.userView === "seats") return renderUserSeats();
+        return renderUserMovies();
+      }
+
+      function paidRevenue() {
+        return state.orders.filter((order) => order.status === "PAID").reduce((sum, order) => sum + order.amount, 0);
+      }
+
+      function paidTicketCount() {
+        return state.orders.filter((order) => order.status === "PAID").reduce((sum, order) => sum + order.seats.length, 0);
+      }
+
+      function averageOccupancy() {
+        const active = state.schedules.filter((schedule) => schedule.status === "ON");
+        if (!active.length) return 0;
+        const ratio = active.reduce((sum, schedule) => {
+          const hall = scheduleHall(schedule);
+          return sum + (state.reservedSeats[schedule.id] || []).length / (hall.rows * hall.cols);
+        }, 0) / active.length;
+        return Math.round(ratio * 100);
+      }
+
+      function renderRecentOrderRows() {
+        const orders = [...state.orders].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 5);
+        if (!orders.length) return `<tr><td colspan="6" style="text-align:center;color:var(--muted);">暂无订单</td></tr>`;
+        return orders.map((order) => {
+          const movie = movieById(order.movieId);
+          return `
+            <tr>
+              <td><span class="table-primary">${escapeHtml(order.orderNo)}</span><div class="table-secondary">${escapeHtml(order.seats.join(" / "))}</div></td>
+              <td>${escapeHtml(movie?.title || "影片已删除")}</td>
+              <td>${escapeHtml(order.seats.join(" / "))}</td>
+              <td>${money(order.amount)}</td>
+              <td>${statusBadge(order.status)}</td>
+              <td>${new Date(order.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+
+      function renderAdminOverview() {
+        const pendingOrders = state.orders.filter((order) => order.status === "PENDING").length;
+        const activeSchedules = state.schedules.filter((schedule) => schedule.status === "ON");
+        return `
+          <section class="page-heading">
+            <div>
+              <p class="eyebrow">Operations / Today</p>
+              <h2>影院经营概览</h2>
+              <div class="heading-meta">
+                <span>${icon("calendar", "icon icon-sm")}${fullHumanDate(dateAt(0))}</span>
+                <span>${icon("clapper", "icon icon-sm")}${activeSchedules.length} 个在售场次</span>
+              </div>
+            </div>
+            <button class="button primary" data-action="add-schedule">${icon("plus")}新增排片</button>
+          </section>
+          <section class="kpi-grid" aria-label="经营指标">
+            <article class="kpi-card">
+              <div class="kpi-top"><span>已支付票房</span><span class="kpi-icon">${icon("wallet")}</span></div>
+              <div class="kpi-value">${money(paidRevenue())}</div>
+              <div class="kpi-foot">演示订单累计</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-top"><span>售出座位</span><span class="kpi-icon">${icon("armchair")}</span></div>
+              <div class="kpi-value">${paidTicketCount()}</div>
+              <div class="kpi-foot">已支付电子票</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-top"><span>平均上座率</span><span class="kpi-icon">${icon("chart")}</span></div>
+              <div class="kpi-value">${averageOccupancy()}%</div>
+              <div class="kpi-foot">按已售和锁定座位计算</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-top"><span>待处理订单</span><span class="kpi-icon">${icon("receipt")}</span></div>
+              <div class="kpi-value">${pendingOrders}</div>
+              <div class="kpi-foot">待支付或待确认状态</div>
+            </article>
+          </section>
+          <div class="dashboard-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <div><h3>场次上座情况</h3><p>当前在售场次</p></div>
+                <button class="button small ghost" data-action="admin-view" data-view="schedules">全部排片 ${icon("chevronRight", "icon icon-sm")}</button>
+              </div>
+              <div class="panel-body">
+                <div class="occupancy-list">
+                  ${activeSchedules.slice(0, 6).map((schedule) => {
+                    const movie = scheduleMovie(schedule);
+                    const hall = scheduleHall(schedule);
+                    const percent = Math.round(((state.reservedSeats[schedule.id] || []).length / (hall.rows * hall.cols)) * 100);
+                    return `
+                      <div class="occupancy-item">
+                        <div class="occupancy-name"><strong>${escapeHtml(movie.title)}</strong><span>${humanDate(schedule.date)} ${escapeHtml(schedule.time)} · ${escapeHtml(hall.name)}</span></div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${percent}%"></div></div>
+                        <div class="occupancy-value">${percent}%</div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><div><h3>快捷处理</h3><p>常用运营入口</p></div></div>
+              <div class="panel-body quick-stack">
+                <div class="quick-item">
+                  <span class="kpi-icon">${icon("calendar")}</span>
+                  <div class="quick-copy"><strong>安排新场次</strong><span>检查影厅时间冲突</span></div>
+                  <button class="icon-button" data-action="add-schedule" title="新增排片" aria-label="新增排片">${icon("plus")}</button>
+                </div>
+                <div class="quick-item">
+                  <span class="kpi-icon">${icon("clapper")}</span>
+                  <div class="quick-copy"><strong>影片上下架</strong><span>${state.movies.filter((movie) => movie.status === 1).length} 部影片正在上映</span></div>
+                  <button class="icon-button" data-action="admin-view" data-view="movies" title="进入影片管理" aria-label="进入影片管理">${icon("chevronRight")}</button>
+                </div>
+                <div class="quick-item">
+                  <span class="kpi-icon">${icon("receipt")}</span>
+                  <div class="quick-copy"><strong>订单与退款</strong><span>${state.orders.length} 笔订单记录</span></div>
+                  <button class="icon-button" data-action="admin-view" data-view="orders" title="进入订单管理" aria-label="进入订单管理">${icon("chevronRight")}</button>
+                </div>
+              </div>
+            </section>
+          </div>
+          <section class="panel" style="margin-top:16px;">
+            <div class="panel-head">
+              <div><h3>最近订单</h3><p>按创建时间倒序</p></div>
+              <button class="button small ghost" data-action="admin-view" data-view="orders">订单管理 ${icon("chevronRight", "icon icon-sm")}</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>订单号</th><th>影片</th><th>座位</th><th>金额</th><th>状态</th><th>创建时间</th></tr></thead>
+                <tbody>${renderRecentOrderRows()}</tbody>
+              </table>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderAdminSchedules() {
+        return `
+          <section class="page-heading">
+            <div>
+              <p class="eyebrow">Scheduling</p>
+              <h2>排片管理</h2>
+              <div class="heading-meta">
+                <span>${icon("calendar", "icon icon-sm")}${state.schedules.filter((item) => item.status === "ON").length} 个在售场次</span>
+                <span>${icon("monitor", "icon icon-sm")}${state.halls.length} 个影厅</span>
+              </div>
+            </div>
+            <div class="admin-page-actions">
+              <button class="button" data-action="admin-view" data-view="movies">${icon("clapper")}影片管理</button>
+              <button class="button primary" data-action="add-schedule">${icon("plus")}新增排片</button>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><h3>场次列表</h3><p>新增排片后会立即出现在用户端可选场次中</p></div></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>时间</th><th>影片</th><th>影厅</th><th>价格</th><th>余座</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody>
+                  ${orderedSchedules().map((schedule) => {
+                    const movie = scheduleMovie(schedule);
+                    const hall = scheduleHall(schedule);
+                    return `
+                      <tr>
+                        <td><span class="table-primary">${humanDate(schedule.date)} ${escapeHtml(schedule.time)}</span><div class="table-secondary">${WEEKDAYS[parseDate(schedule.date).getDay()]}</div></td>
+                        <td><span class="table-primary">${escapeHtml(movie?.title || "影片已删除")}</span><div class="table-secondary">${escapeHtml(schedule.format)} · ${escapeHtml(schedule.language)}</div></td>
+                        <td>${escapeHtml(hall?.name || "影厅已删除")}</td>
+                        <td>${money(schedule.price)}</td>
+                        <td>${remainingSeats(schedule)} / ${hall ? hall.rows * hall.cols : 0}</td>
+                        <td>${schedule.status === "ON" ? '<span class="status-badge success">在售</span>' : '<span class="status-badge neutral">停售</span>'}</td>
+                        <td>
+                          <div class="table-actions">
+                            <button class="button small ghost" data-action="toggle-schedule" data-id="${schedule.id}">${schedule.status === "ON" ? "停售" : "恢复"}</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderAdminMovies() {
+        return `
+          <section class="page-heading">
+            <div>
+              <p class="eyebrow">Catalog</p>
+              <h2>影片管理</h2>
+              <div class="heading-meta">
+                <span>${icon("clapper", "icon icon-sm")}${state.movies.length} 部影片</span>
+                <span>${icon("film", "icon icon-sm")}${state.movies.filter((movie) => movie.status === 1).length} 部正在上映</span>
+              </div>
+            </div>
+            <button class="button primary" data-action="add-movie">${icon("plus")}新增影片</button>
+          </section>
+          <section class="movie-admin-grid">
+            ${state.movies.map((movie, index) => `
+              <article class="movie-admin-card">
+                ${posterMarkup(movie, index)}
+                <div class="admin-movie-copy">
+                  <h3>${escapeHtml(movie.title)}</h3>
+                  <p>${escapeHtml(movie.description)}</p>
+                  <div class="movie-meta">
+                    <span>${escapeHtml(movie.genre)}</span>
+                    <span>${movie.duration}分钟</span>
+                  </div>
+                  <div class="admin-movie-foot" style="margin-top:10px;">
+                    ${movie.status === 1 ? '<span class="status-badge success">上映中</span>' : '<span class="status-badge neutral">已下架</span>'}
+                    <button class="button small ghost" data-action="toggle-movie" data-id="${movie.id}">${movie.status === 1 ? "下架" : "上架"}</button>
+                  </div>
+                </div>
+              </article>
+            `).join("")}
+          </section>
+        `;
+      }
+
+      function renderAdminOrders() {
+        const filters = [
+          ["ALL", "全部"],
+          ["PENDING", "待支付"],
+          ["PAID", "已支付"],
+          ["REFUNDED", "已退款"],
+          ["CANCELED", "已取消"]
+        ];
+        const orders = [...state.orders]
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .filter((order) => state.adminOrderFilter === "ALL" || order.status === state.adminOrderFilter);
+        return `
+          <section class="page-heading">
+            <div>
+              <p class="eyebrow">Orders</p>
+              <h2>订单管理</h2>
+              <div class="heading-meta">
+                <span>${icon("receipt", "icon icon-sm")}${state.orders.length} 笔订单</span>
+                <span>${icon("wallet", "icon icon-sm")}${money(paidRevenue())} 已支付</span>
+              </div>
+            </div>
+          </section>
+          <div class="admin-filter-row">
+            <div class="filter-tabs">
+              ${filters.map(([value, label]) => `<button class="filter-tab ${state.adminOrderFilter === value ? "active" : ""}" data-action="admin-order-filter" data-value="${value}">${label}</button>`).join("")}
+            </div>
+            <span style="color:var(--muted);font-size:10px;">演示支付渠道</span>
+          </div>
+          <section class="panel">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>订单号</th><th>影片 / 场次</th><th>座位</th><th>金额</th><th>状态</th><th>电子票码</th><th>操作</th></tr></thead>
+                <tbody>
+                  ${orders.length ? orders.map((order) => {
+                    const movie = movieById(order.movieId);
+                    const schedule = scheduleById(order.scheduleId);
+                    return `
+                      <tr>
+                        <td><span class="table-primary">${escapeHtml(order.orderNo)}</span><div class="table-secondary">${new Date(order.createdAt).toLocaleString("zh-CN", { hour12: false })}</div></td>
+                        <td><span class="table-primary">${escapeHtml(movie?.title || "影片已删除")}</span><div class="table-secondary">${schedule ? `${humanDate(schedule.date)} ${escapeHtml(schedule.time)}` : "场次已删除"}</div></td>
+                        <td>${escapeHtml(order.seats.join(" / "))}</td>
+                        <td>${money(order.amount)}</td>
+                        <td>${statusBadge(order.status)}</td>
+                        <td>${escapeHtml(order.ticketCode || "—")}</td>
+                        <td>
+                          <div class="table-actions">
+                            ${order.status === "PAID" ? `<button class="button small ghost" data-action="refund-order" data-id="${order.id}">退款</button>` : ""}
+                            ${order.status === "PENDING" ? `<button class="button small ghost" data-action="cancel-order" data-id="${order.id}">取消</button>` : ""}
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join("") : `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:34px;">当前筛选下没有订单</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderAdmin() {
+        if (state.adminView === "schedules") return renderAdminSchedules();
+        if (state.adminView === "movies") return renderAdminMovies();
+        if (state.adminView === "orders") return renderAdminOrders();
+        return renderAdminOverview();
+      }
+
+      function render() {
+        const meta = pageMeta();
+        const content = state.role === "admin" ? renderAdmin() : renderUser();
+        document.getElementById("app").innerHTML = appShellMarkup(meta, content);
+      }
+
+      function toggleSeat(code) {
+        const schedule = scheduleById(state.activeScheduleId);
+        if (!schedule) return;
+        const reserved = state.reservedSeats[schedule.id] || [];
+        if (reserved.includes(code)) return;
+        if (state.selectedSeats.includes(code)) {
+          state.selectedSeats = state.selectedSeats.filter((seat) => seat !== code);
+        } else {
+          if (state.selectedSeats.length >= 4) {
+            showToast("单次最多选择 4 个座位", "error");
+            return;
+          }
+          state.selectedSeats = [...state.selectedSeats, code].sort();
+        }
+        saveState();
+        render();
+      }
+
+      function createOrder() {
+        const schedule = scheduleById(state.activeScheduleId);
+        if (!schedule || !state.selectedSeats.length) return;
+        const reserved = state.reservedSeats[schedule.id] || [];
+        if (state.selectedSeats.some((seat) => reserved.includes(seat))) {
+          showToast("有座位已经被占用，请重新选择", "error");
+          state.selectedSeats = [];
+          saveState();
+          render();
+          return;
+        }
+        const order = {
+          id: uid("order"),
+          orderNo: createOrderNo(),
+          movieId: schedule.movieId,
+          scheduleId: schedule.id,
+          status: "PENDING",
+          seats: [...state.selectedSeats],
+          amount: Number((state.selectedSeats.length * schedule.price).toFixed(2)),
+          ticketCode: "",
+          createdAt: new Date().toISOString(),
+          paidAt: null
+        };
+        state.orders.unshift(order);
+        state.reservedSeats[schedule.id] = [...reserved, ...order.seats];
+        state.selectedSeats = [];
+        state.pendingOrderId = order.id;
+        saveState();
+        render();
+        showPaymentModal(order.id);
+      }
+
+      function showPaymentModal(orderId) {
+        const order = orderById(orderId);
+        if (!order) return;
+        const movie = movieById(order.movieId);
+        const schedule = scheduleById(order.scheduleId);
+        const hall = scheduleHall(schedule);
+        showModal(`
+          <div class="modal">
+            <div class="modal-head">
+              <div><h2>确认支付</h2><p>当前为毕业设计演示支付，不会产生真实扣款</p></div>
+              <button class="icon-button" data-action="close-modal" title="关闭" aria-label="关闭">${icon("x")}</button>
+            </div>
+            <div class="modal-body">
+              <div class="pay-summary">
+                <div class="pay-line"><span>影片</span><strong>${escapeHtml(movie.title)}</strong></div>
+                <div class="pay-line"><span>场次</span><strong>${fullHumanDate(schedule.date)} ${escapeHtml(schedule.time)}</strong></div>
+                <div class="pay-line"><span>影厅</span><strong>${escapeHtml(hall.name)} · ${escapeHtml(schedule.format)}</strong></div>
+                <div class="pay-line"><span>座位</span><strong>${escapeHtml(order.seats.join(" / "))}</strong></div>
+                <div class="pay-line"><span>订单号</span><strong>${escapeHtml(order.orderNo)}</strong></div>
+                <div class="pay-total"><span>应付金额</span><strong>${money(order.amount)}</strong></div>
+              </div>
+              <div class="mock-pay">
+                <span class="mock-pay-icon">${icon("creditCard")}</span>
+                <div class="mock-pay-copy"><strong>演示支付通道</strong><span>点击立即支付后生成电子票，座位保持占用</span></div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="button ghost" data-action="cancel-order" data-id="${order.id}">取消订单</button>
+              <button class="button primary" data-action="pay-order" data-id="${order.id}">${icon("creditCard")}立即支付</button>
+            </div>
+          </div>
+        `);
+      }
+
+      function payOrder(orderId) {
+        const order = orderById(orderId);
+        if (!order || order.status !== "PENDING") return;
+        const button = document.querySelector(`[data-action="pay-order"][data-id="${orderId}"]`);
+        if (button) {
+          button.disabled = true;
+          button.textContent = "处理中…";
+        }
+        setTimeout(() => {
+          order.status = "PAID";
+          order.paidAt = new Date().toISOString();
+          order.ticketCode = `TK-${order.id.slice(-4).toUpperCase()}-${String(Date.now()).slice(-4)}`;
+          state.pendingOrderId = null;
+          saveState();
+          closeModal();
+          state.userView = "orders";
+          state.role = "user";
+          state.orderFilter = "PAID";
+          render();
+          showToast("模拟支付成功，电子票已生成");
+        }, 520);
+      }
+
+      function cancelOrder(orderId) {
+        const order = orderById(orderId);
+        if (!order || order.status !== "PENDING") return;
+        order.status = "CANCELED";
+        const reserved = state.reservedSeats[order.scheduleId] || [];
+        state.reservedSeats[order.scheduleId] = reserved.filter((seat) => !order.seats.includes(seat));
+        state.pendingOrderId = null;
+        saveState();
+        closeModal();
+        render();
+        showToast("订单已取消，座位已释放");
+      }
+
+      function requestRefund(orderId) {
+        const order = orderById(orderId);
+        if (!order || order.status !== "PAID") return;
+        const movie = movieById(order.movieId);
+        showModal(`
+          <div class="modal">
+            <div class="modal-head">
+              <div><h2>申请退票</h2><p>本操作只修改演示数据，不调用支付渠道</p></div>
+              <button class="icon-button" data-action="close-modal" title="关闭" aria-label="关闭">${icon("x")}</button>
+            </div>
+            <div class="modal-body">
+              <div class="pay-summary">
+                <div class="pay-line"><span>影片</span><strong>${escapeHtml(movie.title)}</strong></div>
+                <div class="pay-line"><span>座位</span><strong>${escapeHtml(order.seats.join(" / "))}</strong></div>
+                <div class="pay-line"><span>退款金额</span><strong>${money(order.amount)}</strong></div>
+                <div class="pay-line"><span>手续费</span><strong>¥0.00</strong></div>
+              </div>
+              <div class="notice-line" style="text-align:left;">演示规则：当前场次距离开场超过 24 小时，不收取退票手续费。</div>
+            </div>
+            <div class="modal-foot">
+              <button class="button ghost" data-action="close-modal">暂不退票</button>
+              <button class="button primary" data-action="confirm-refund" data-id="${order.id}">${icon("undo")}确认退票</button>
+            </div>
+          </div>
+        `);
+      }
+
+      function confirmRefund(orderId) {
+        const order = orderById(orderId);
+        if (!order || order.status !== "PAID") return;
+        order.status = "REFUNDED";
+        const reserved = state.reservedSeats[order.scheduleId] || [];
+        state.reservedSeats[order.scheduleId] = reserved.filter((seat) => !order.seats.includes(seat));
+        saveState();
+        closeModal();
+        render();
+        showToast("退票完成，座位已重新开放");
+      }
+
+      function showTicket(orderId) {
+        const order = orderById(orderId);
+        if (!order) return;
+        const movie = movieById(order.movieId);
+        const schedule = scheduleById(order.scheduleId);
+        const hall = scheduleHall(schedule);
+        showModal(`
+          <div class="modal">
+            <div class="modal-head">
+              <div><h2>电子票</h2><p>入场时出示票码，演示页面不连接真实检票设备</p></div>
+              <button class="icon-button" data-action="close-modal" title="关闭" aria-label="关闭">${icon("x")}</button>
+            </div>
+            <div class="modal-body">
+              <div class="ticket-large">
+                <p class="eyebrow">Xinghe Cinema · E-Ticket</p>
+                <h3>${escapeHtml(movie.title)}</h3>
+                <p>${fullHumanDate(schedule.date)} ${escapeHtml(schedule.time)} · ${escapeHtml(hall.name)} · ${escapeHtml(schedule.format)}</p>
+                <div class="ticket-data">
+                  <div>
+                    <div class="ticket-data-row"><span>座位</span><strong>${escapeHtml(order.seats.join(" / "))}</strong></div>
+                    <div class="ticket-data-row"><span>票码</span><code>${escapeHtml(order.ticketCode)}</code></div>
+                    <div class="ticket-data-row"><span>影城</span><strong>星河影城 · 红谷滩店</strong></div>
+                  </div>
+                  ${qrMarkup(order.ticketCode || order.orderNo, 9, "ticket-qr")}
+                </div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="button primary" data-action="close-modal">${icon("check")}知道了</button>
+            </div>
+          </div>
+        `);
+      }
+
+      function openScheduleModal() {
+        const activeMovies = state.movies.filter((movie) => movie.status === 1);
+        if (!activeMovies.length) {
+          showToast("请先添加或上架一部影片", "error");
+          return;
+        }
+        showModal(`
+          <div class="modal">
+            <div class="modal-head">
+              <div><h2>新增排片</h2><p>同一影厅、日期和时间不能重复</p></div>
+              <button class="icon-button" data-action="close-modal" title="关闭" aria-label="关闭">${icon("x")}</button>
+            </div>
+            <form id="schedule-form">
+              <div class="modal-body">
+                <div class="form-grid">
+                  <div class="field full">
+                    <label for="schedule-movie">影片</label>
+                    <select id="schedule-movie" name="movieId" required>
+                      ${activeMovies.map((movie) => `<option value="${movie.id}">${escapeHtml(movie.title)}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="schedule-hall">影厅</label>
+                    <select id="schedule-hall" name="hallId" required>
+                      ${state.halls.map((hall) => `<option value="${hall.id}">${escapeHtml(hall.name)} · ${hall.rows}×${hall.cols}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="schedule-price">基础票价</label>
+                    <input id="schedule-price" name="price" type="number" min="1" step="0.01" value="45" required>
+                  </div>
+                  <div class="field">
+                    <label for="schedule-date">日期</label>
+                    <input id="schedule-date" name="date" type="date" min="${dateAt(0)}" value="${dateAt(2)}" required>
+                  </div>
+                  <div class="field">
+                    <label for="schedule-time">时间</label>
+                    <input id="schedule-time" name="time" type="time" value="19:00" required>
+                  </div>
+                  <div class="field">
+                    <label for="schedule-language">语言版本</label>
+                    <select id="schedule-language" name="language">
+                      <option>国语</option><option>原声</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="schedule-format">放映格式</label>
+                    <select id="schedule-format" name="format">
+                      <option>2D</option><option>3D</option><option>IMAX</option><option>VIP</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div class="modal-foot">
+                <button type="button" class="button ghost" data-action="close-modal">取消</button>
+                <button type="submit" class="button primary">${icon("plus")}创建场次</button>
+              </div>
+            </form>
+          </div>
+        `);
+      }
+
+      function createSchedule(form) {
+        const data = new FormData(form);
+        const hallId = Number(data.get("hallId"));
+        const date = String(data.get("date"));
+        const time = String(data.get("time"));
+        const conflict = state.schedules.some((schedule) => (
+          schedule.hallId === hallId
+          && schedule.date === date
+          && schedule.time === time
+          && schedule.status === "ON"
+        ));
+        if (conflict) {
+          showToast("该影厅在这个时间已有在售场次", "error");
+          return;
+        }
+        const id = Date.now();
+        state.schedules.push({
+          id,
+          movieId: Number(data.get("movieId")),
+          hallId,
+          date,
+          time,
+          price: Number(data.get("price")),
+          language: String(data.get("language")),
+          format: String(data.get("format")),
+          status: "ON"
+        });
+        state.reservedSeats[id] = [];
+        state.adminView = "schedules";
+        saveState();
+        closeModal();
+        render();
+        showToast("排片已创建，用户端现在可以购票");
+      }
+
+      function openMovieModal() {
+        showModal(`
+          <div class="modal">
+            <div class="modal-head">
+              <div><h2>新增影片</h2><p>创建后默认为上映状态</p></div>
+              <button class="icon-button" data-action="close-modal" title="关闭" aria-label="关闭">${icon("x")}</button>
+            </div>
+            <form id="movie-form">
+              <div class="modal-body">
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="movie-title">影片名称</label>
+                    <input id="movie-title" name="title" maxlength="30" placeholder="例如：雾中来信" required>
+                  </div>
+                  <div class="field">
+                    <label for="movie-genre">类型</label>
+                    <input id="movie-genre" name="genre" maxlength="20" placeholder="剧情 / 悬疑" required>
+                  </div>
+                  <div class="field">
+                    <label for="movie-duration">时长（分钟）</label>
+                    <input id="movie-duration" name="duration" type="number" min="30" max="300" value="110" required>
+                  </div>
+                  <div class="field">
+                    <label for="movie-rating">演示评分</label>
+                    <input id="movie-rating" name="rating" type="number" min="0" max="10" step="0.1" value="8.8" required>
+                  </div>
+                  <div class="field">
+                    <label for="movie-director">导演</label>
+                    <input id="movie-director" name="director" maxlength="20" placeholder="导演姓名" required>
+                  </div>
+                  <div class="field">
+                    <label for="movie-poster">海报样式</label>
+                    <select id="movie-poster" name="poster">
+                      <option value="orbit">深空</option>
+                      <option value="tide">潮汐</option>
+                      <option value="train">夜行</option>
+                      <option value="mountain">山野</option>
+                    </select>
+                  </div>
+                  <div class="field full">
+                    <label for="movie-description">影片简介</label>
+                    <textarea id="movie-description" name="description" maxlength="120" placeholder="用于演示影片详情" required></textarea>
+                  </div>
+                </div>
+              </div>
+              <div class="modal-foot">
+                <button type="button" class="button ghost" data-action="close-modal">取消</button>
+                <button type="submit" class="button primary">${icon("plus")}创建影片</button>
+              </div>
+            </form>
+          </div>
+        `);
+      }
+
+      function createMovie(form) {
+        const data = new FormData(form);
+        const id = Math.max(0, ...state.movies.map((movie) => movie.id)) + 1;
+        state.movies.push({
+          id,
+          title: String(data.get("title")).trim(),
+          english: "A Xinghe Cinema Demo Film",
+          genre: String(data.get("genre")).trim(),
+          duration: Number(data.get("duration")),
+          rating: Number(data.get("rating")).toFixed(1),
+          director: String(data.get("director")).trim(),
+          description: String(data.get("description")).trim(),
+          poster: String(data.get("poster")),
+          status: 1
+        });
+        saveState();
+        closeModal();
+        render();
+        showToast("影片已创建并上架");
+      }
+
+      function toggleMovie(id) {
+        const movie = movieById(id);
+        if (!movie) return;
+        movie.status = movie.status === 1 ? 0 : 1;
+        if (movie.status === 0 && state.selectedMovieId === movie.id) {
+          const next = state.movies.find((item) => item.status === 1);
+          state.selectedMovieId = next ? next.id : null;
+        }
+        saveState();
+        render();
+      }
+
+      function toggleSchedule(id) {
+        const schedule = scheduleById(id);
+        if (!schedule) return;
+        schedule.status = schedule.status === "ON" ? "OFF" : "ON";
+        saveState();
+        render();
+        showToast(schedule.status === "ON" ? "场次已恢复售卖" : "场次已停售");
+      }
+
+      function requestReset() {
+        showModal(`
+          <div class="modal">
+            <div class="modal-head">
+              <div><h2>恢复演示数据</h2><p>当前新增的影片、排片和订单都会被清除</p></div>
+              <button class="icon-button" data-action="close-modal" title="关闭" aria-label="关闭">${icon("x")}</button>
+            </div>
+            <div class="modal-body">
+              <div class="empty-state" style="padding:24px;"><strong>确定重置整个前端演示吗？</strong>重置后将回到初始影片、场次和订单。</div>
+            </div>
+            <div class="modal-foot">
+              <button class="button ghost" data-action="close-modal">取消</button>
+              <button class="button primary" data-action="confirm-reset">${icon("rotate")}确认重置</button>
+            </div>
+          </div>
+        `, true);
+      }
+
+      function confirmReset() {
+        localStorage.removeItem(STORAGE_KEY);
+        state = seedState();
+        closeModal();
+        render();
+        showToast("演示数据已恢复");
+      }
+
+      document.addEventListener("click", (event) => {
+        const target = event.target.closest("[data-action]");
+        if (!target) {
+          if (event.target.id === "modal-root") closeModal();
+          return;
+        }
+        const action = target.dataset.action;
+        switch (action) {
+          case "role":
+            state.role = target.dataset.role;
+            if (state.role === "admin") state.adminView = "overview";
+            if (state.role === "user" && state.userView === "seats" && !state.activeScheduleId) state.userView = "movies";
+            saveState();
+            render();
+            break;
+          case "user-view":
+            state.userView = target.dataset.view;
+            if (state.userView === "movies") state.selectedSeats = [];
+            saveState();
+            render();
+            break;
+          case "admin-view":
+            state.adminView = target.dataset.view;
+            saveState();
+            render();
+            break;
+          case "select-movie": {
+            const movieId = Number(target.dataset.id);
+            state.selectedMovieId = movieId;
+            const firstDate = state.schedules
+              .filter((schedule) => schedule.movieId === movieId && schedule.status === "ON")
+              .map((schedule) => schedule.date)
+              .sort()[0];
+            if (firstDate) state.userDate = firstDate;
+            saveState();
+            render();
+            break;
+          }
+          case "select-date":
+            state.userDate = target.dataset.date;
+            saveState();
+            render();
+            break;
+          case "open-session":
+            state.activeScheduleId = Number(target.dataset.id);
+            state.selectedSeats = [];
+            state.userView = "seats";
+            saveState();
+            render();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            break;
+          case "toggle-seat":
+            toggleSeat(target.dataset.code);
+            break;
+          case "create-order":
+            createOrder();
+            break;
+          case "pay-order":
+            payOrder(target.dataset.id);
+            break;
+          case "cancel-order":
+            cancelOrder(target.dataset.id);
+            break;
+          case "refund-order":
+            requestRefund(target.dataset.id);
+            break;
+          case "confirm-refund":
+            confirmRefund(target.dataset.id);
+            break;
+          case "show-ticket":
+            showTicket(target.dataset.id);
+            break;
+          case "order-filter":
+            state.orderFilter = target.dataset.value;
+            saveState();
+            render();
+            break;
+          case "admin-order-filter":
+            state.adminOrderFilter = target.dataset.value;
+            saveState();
+            render();
+            break;
+          case "add-schedule":
+            openScheduleModal();
+            break;
+          case "add-movie":
+            openMovieModal();
+            break;
+          case "toggle-schedule":
+            toggleSchedule(Number(target.dataset.id));
+            break;
+          case "toggle-movie":
+            toggleMovie(Number(target.dataset.id));
+            break;
+          case "close-modal":
+            closeModal();
+            break;
+          case "reset-demo":
+            requestReset();
+            break;
+          case "confirm-reset":
+            confirmReset();
+            break;
+          default:
+            break;
+        }
+      });
+
+      document.addEventListener("submit", (event) => {
+        if (event.target.id === "schedule-form") {
+          event.preventDefault();
+          createSchedule(event.target);
+        }
+        if (event.target.id === "movie-form") {
+          event.preventDefault();
+          createMovie(event.target);
+        }
+      });
+
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !document.getElementById("modal-root").hidden) closeModal();
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

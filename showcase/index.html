@@ -1,0 +1,1930 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>座位不是行，是位 · 星河影院票务平台技术亮点</title>
+<meta name="description" content="星河影院票务平台的六个工程决策：Bitmap 库存、Lua 原子锁座、位运算连座、CAS 竞速、双通道释放、自愈补偿。">
+
+<!-- 展示字用 Chakra Petch（复古未来方向），正文用等宽 JetBrains Mono。
+     国内网络若加载失败，回退到本地等宽字体栈，视觉方向仍然成立。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet"
+      media="print" onload="this.media='all'">
+<!-- media="print" + onload 切回 all：字体只影响字形，不该阻塞首屏。
+     国内若访问不到 Google Fonts，页面直接落到本地 Consolas / 雅黑，不会白屏等待。 -->
+<noscript><link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet"></noscript>
+
+<style>
+/* =========================================================================
+   1. 设计令牌
+   ========================================================================= */
+:root{
+  /* 表面：近黑带绿调，模拟磷光屏 */
+  --bg:        #070a09;
+  --bg-2:      #0a100d;
+  --surface:   #0d1411;
+  --surface-2: #111a16;
+  --line:      rgba(126, 255, 196, .13);
+  --line-strong: rgba(126, 255, 196, .26);
+
+  /* 文字 */
+  --text:   #dceee6;
+  --muted:  #7c948a;
+  --dim:    #6b8279;
+
+  /* 60 / 30 / 10：磷光绿主导，琥珀是唯一强调色 */
+  --phos:   #3ee08f;
+  --accent: #ffb000;
+  --danger: #ff5f56;
+
+  /* 字体 */
+  --font-display: "Chakra Petch", "JetBrains Mono", Consolas, monospace;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font-cn: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  /* 间距梯度 */
+  --s1: 4px;  --s2: 8px;  --s3: 16px; --s4: 24px;
+  --s5: 40px; --s6: 64px; --s7: 96px; --s8: 140px;
+
+  /* 圆角：几乎不用大圆角，工业控制台靠直线和发丝边 */
+  --r-sm: 2px; --r-md: 4px; --r-lg: 6px;
+
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 160ms; --dur-base: 320ms; --dur-slow: 640ms;
+}
+
+/* =========================================================================
+   2. 基础重置与排版
+   ========================================================================= */
+*,*::before,*::after{ box-sizing:border-box; }
+html{ scroll-behavior:smooth; }
+html.still{ scroll-behavior:auto; }
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--font-cn);
+  font-size:15px;
+  line-height:1.75;
+  letter-spacing:.01em;
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+
+/* 氛围层 A：双色渐变网格 */
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background:
+    radial-gradient(58rem 38rem at 8% -8%,  rgba(62,224,143,.16), transparent 62%),
+    radial-gradient(46rem 40rem at 102% 12%, rgba(255,176,0,.07), transparent 58%),
+    radial-gradient(60rem 50rem at 50% 108%, rgba(62,224,143,.07), transparent 60%);
+}
+/* 氛围层 B：CRT 扫描线 */
+body::after{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:1; opacity:.05;
+  background-image:repeating-linear-gradient(
+    to bottom, rgba(220,255,240,.9) 0 1px, transparent 1px 3px);
+  mix-blend-mode:overlay;
+}
+
+/* 颗粒：用 feTurbulence 生成，叠在最上层但不吃事件 */
+.grain{
+  position:fixed; inset:0; pointer-events:none; z-index:2; opacity:.035;
+  mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+::selection{ background:rgba(255,176,0,.28); color:#fff; }
+
+/* 可见焦点圈，所有可交互元素统一 */
+:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:3px;
+  border-radius:var(--r-sm);
+}
+
+.shell{
+  position:relative; z-index:3;
+  max-width:1180px;
+  margin:0 auto;
+  padding:0 clamp(20px, 5vw, 64px);
+}
+
+/* =========================================================================
+   3. Hero
+   ========================================================================= */
+.hero{
+  /* 不让首屏在大尺寸视口上无限拉伸：高度上限 960px */
+  min-height:min(100svh, 960px);
+  display:flex; flex-direction:column; justify-content:center;
+  padding:var(--s8) 0 var(--s7);
+  position:relative;
+}
+
+.kicker{
+  font-family:var(--font-display);
+  font-size:12px; font-weight:600;
+  letter-spacing:.34em; text-transform:uppercase;
+  color:var(--phos);
+  display:flex; align-items:center; gap:14px;
+  margin-bottom:var(--s5);
+}
+.kicker::after{
+  content:""; height:1px; flex:1; max-width:180px;
+  background:linear-gradient(to right, var(--line-strong), transparent);
+}
+
+h1{
+  font-size:clamp(44px, 7.8vw, 96px);
+  font-weight:700;
+  line-height:1.04;
+  letter-spacing:-.03em;
+  margin:0 0 var(--s4);
+  max-width:20ch;
+}
+/* 第二行整体不可断行，避免「是」「位。」被拆成两行 */
+h1 .line2{ white-space:nowrap; display:inline-block; }
+h1 .swap{
+  color:var(--accent);
+  position:relative;
+  display:inline-block;
+}
+/* 强调字下方的手绘式下划线（用渐变模拟磷光余晖） */
+h1 .swap::after{
+  content:""; position:absolute; left:0; right:-.06em; bottom:-.08em; height:.07em;
+  background:linear-gradient(to right, var(--accent), rgba(255,176,0,.12));
+  transform:scaleX(0); transform-origin:left;
+  animation-name:underline;
+  animation-duration:700ms;
+  animation-timing-function:cubic-bezier(.16,1,.3,1);
+  animation-delay:900ms;
+  animation-fill-mode:forwards;
+}
+@keyframes underline{ to{ transform:scaleX(1); } }
+
+.lede{
+  font-size:clamp(15px, 1.6vw, 18px);
+  color:var(--muted);
+  max-width:52ch;
+  margin:0 0 var(--s6);
+  line-height:1.85;
+}
+.lede strong{ color:var(--text); font-weight:500; }
+
+/* 指标条：不是三张卡片，是一条等宽数据带 */
+.stats{
+  display:grid;
+  grid-template-columns:repeat(4, minmax(0,1fr));
+  gap:1px;
+  background:var(--line);
+  border:1px solid var(--line);
+  margin:0 0 var(--s6);
+  max-width:820px;
+}
+.stat{
+  background:var(--bg-2);
+  padding:var(--s3) var(--s4);
+}
+.stat dt{
+  font-family:var(--font-display);
+  font-size:10px; letter-spacing:.2em; text-transform:uppercase;
+  color:var(--dim); margin-bottom:6px;
+}
+.stat dd{
+  margin:0;
+  font-family:var(--font-mono);
+  font-variant-numeric:tabular-nums;
+  font-size:clamp(22px, 3vw, 30px);
+  font-weight:700;
+  color:var(--phos);
+  line-height:1.1;
+}
+.stat:last-child dd{ color:var(--accent); }
+.stat dd .unit{
+  font-size:.5em; font-weight:400; color:var(--muted); margin-left:3px; letter-spacing:.04em;
+}
+
+.hero-foot{
+  display:flex; align-items:center; gap:18px;
+  font-family:var(--font-mono); font-size:11px; letter-spacing:.16em;
+  color:var(--dim); text-transform:uppercase;
+}
+.hero-foot .bar{
+  width:52px; height:1px; background:var(--line-strong); position:relative; overflow:hidden;
+}
+.hero-foot .bar::after{
+  content:""; position:absolute; inset:0; background:var(--phos);
+  transform:translateX(-100%);
+  animation:sweep 2.6s var(--ease) infinite;
+}
+@keyframes sweep{ 50%,100%{ transform:translateX(100%); } }
+
+/* =========================================================================
+   4. 侧边进度导轨
+   ========================================================================= */
+.rail{
+  position:fixed; left:max(20px, calc(50vw - 672px)); top:50%; transform:translateY(-50%);
+  z-index:40; flex-direction:column; gap:10px;
+  display:none;
+}
+.rail a{
+  display:flex; align-items:center; gap:10px;
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.12em;
+  color:var(--dim); text-decoration:none;
+  padding:6px 0; min-height:24px;
+  transition:color var(--dur-fast) ease-out;
+}
+.rail a::before{
+  content:""; width:16px; height:1px; background:currentColor;
+  transition:width var(--dur-base) var(--ease);
+}
+.rail a:hover{ color:var(--text); }
+.rail a:hover::before{ width:26px; }
+.rail a.on{ color:var(--phos); }
+.rail a.on::before{ width:32px; }
+@media (min-width:1240px){ .rail{ display:flex; } }
+
+/* =========================================================================
+   5. Lab（每个亮点一节）通用骨架
+   ========================================================================= */
+main{ position:relative; z-index:3; }
+
+.lab{
+  padding:var(--s7) 0 var(--s8);
+  border-top:1px solid var(--line);
+  position:relative;
+  scroll-margin-top:var(--s5);
+}
+.lab-head{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--s3);
+  margin-bottom:var(--s6);
+}
+.idx{
+  font-family:var(--font-display);
+  font-size:13px; font-weight:700; letter-spacing:.18em;
+  color:var(--accent);
+  display:flex; align-items:center; gap:12px;
+}
+.idx::after{ content:""; width:38px; height:1px; background:var(--accent); opacity:.5; }
+
+h2{
+  font-family:var(--font-cn);
+  font-size:clamp(26px, 4vw, 42px);
+  font-weight:700;
+  line-height:1.24;
+  letter-spacing:-.02em;
+  margin:0;
+  max-width:24ch;
+}
+.en-title{
+  display:block;
+  font-family:var(--font-display);
+  font-size:11px; font-weight:600; letter-spacing:.28em;
+  color:var(--dim); text-transform:uppercase;
+  margin-top:10px;
+}
+.lab-desc{
+  color:var(--muted);
+  max-width:58ch;
+  margin:0;
+  line-height:1.9;
+}
+.lab-desc code{
+  font-family:var(--font-mono); font-size:.9em;
+  color:var(--phos); background:rgba(62,224,143,.08);
+  padding:1px 5px; border-radius:var(--r-sm);
+}
+
+/* 舞台 + 读数栏：默认单列，宽屏时读数栏右置 */
+.stage-grid{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--s4);
+  align-items:start;
+}
+@media (min-width:900px){
+  .stage-grid{ grid-template-columns:minmax(0,1fr) 268px; gap:var(--s5); }
+}
+
+.stage{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--r-lg);
+  padding:clamp(18px, 3vw, 32px);
+  position:relative;
+  overflow:hidden;
+  min-height:320px;
+  display:flex; flex-direction:column;
+}
+/* 舞台四角括号：工业控制台签名装饰 */
+.stage::before,.stage::after{
+  content:""; position:absolute; width:14px; height:14px; pointer-events:none;
+  border-color:var(--line-strong); border-style:solid;
+}
+.stage::before{ top:10px; left:10px; border-width:1px 0 0 1px; }
+.stage::after{ bottom:10px; right:10px; border-width:0 1px 1px 0; }
+
+.stage-label{
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.2em;
+  text-transform:uppercase; color:var(--dim);
+  margin-bottom:var(--s3);
+  display:flex; justify-content:space-between; gap:12px;
+}
+.stage-label .live{
+  color:var(--phos); display:inline-flex; align-items:center; gap:6px;
+}
+.stage-label .live::before{
+  content:""; width:5px; height:5px; background:var(--phos); border-radius:50%;
+  animation:blink 1.6s ease-in-out infinite;
+}
+@keyframes blink{ 0%,100%{ opacity:1; } 50%{ opacity:.25; } }
+
+/* 读数栏 */
+.readout{
+  border-left:1px solid var(--line);
+  padding-left:0;
+  display:flex; flex-direction:column; gap:var(--s4);
+}
+@media (min-width:900px){ .readout{ padding-left:var(--s4); } }
+.readout .row{ display:flex; flex-direction:column; gap:4px; }
+.readout dt{
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--dim);
+}
+.readout dd{
+  margin:0; font-family:var(--font-mono);
+  font-variant-numeric:tabular-nums;
+  font-size:22px; font-weight:700; color:var(--text); line-height:1.2;
+}
+.readout dd.phos{ color:var(--phos); }
+.readout dd.amber{ color:var(--accent); }
+.readout dd small{ font-size:12px; font-weight:400; color:var(--muted); }
+.readout p{
+  margin:0; font-size:13px; line-height:1.8; color:var(--muted);
+}
+.readout p strong{ color:var(--text); font-weight:500; }
+
+/* 重播按钮 */
+.replay{
+  font-family:var(--font-mono); font-size:11px; letter-spacing:.14em;
+  text-transform:uppercase;
+  background:transparent; color:var(--muted);
+  border:1px solid var(--line-strong); border-radius:var(--r-sm);
+  padding:10px 16px; min-height:44px;
+  cursor:pointer; display:inline-flex; align-items:center; gap:8px;
+  align-self:flex-start;
+  transition:color var(--dur-fast) ease-out, border-color var(--dur-fast) ease-out, background var(--dur-fast) ease-out;
+}
+.replay:hover{ color:var(--accent); border-color:var(--accent); background:rgba(255,176,0,.06); }
+.replay:active{ transform:translateY(1px); }
+.replay svg{ width:12px; height:12px; }
+
+/* 滚动入场 */
+.reveal{ opacity:0; transform:translateY(22px); }
+.reveal.in{
+  opacity:1; transform:none;
+  transition:opacity var(--dur-slow) var(--ease), transform var(--dur-slow) var(--ease);
+}
+.reveal:nth-child(2){ transition-delay:90ms; }
+.reveal:nth-child(3){ transition-delay:180ms; }
+
+/* =========================================================================
+   6. Lab 01 — 座位位图
+   ========================================================================= */
+.screen-bar{
+  height:5px; margin:0 auto 18px; width:70%;
+  background:linear-gradient(to right, transparent, rgba(62,224,143,.55), transparent);
+  border-radius:2px;
+  position:relative;
+}
+.screen-bar::after{
+  content:"SCREEN"; position:absolute; top:10px; left:50%; transform:translateX(-50%);
+  font-family:var(--font-mono); font-size:8px; letter-spacing:.4em; color:var(--dim);
+}
+
+.seatgrid{
+  display:grid;
+  grid-template-columns:repeat(20, minmax(0,1fr));
+  gap:3px;
+  margin:24px auto 6px;
+  max-width:520px;
+  width:100%;
+}
+.seat{
+  aspect-ratio:1;
+  border-radius:1px;
+  background:rgba(126,255,196,.07);
+  border:1px solid rgba(126,255,196,.1);
+  opacity:0; transform:scale(.5);
+  transition:opacity 260ms ease-out, transform 260ms var(--ease),
+             background-color 300ms ease-out, border-color 300ms ease-out;
+  transition-delay:calc(var(--rd) * 26ms);
+}
+.seatgrid.on .seat{ opacity:1; transform:none; }
+.seat.locked{ background:rgba(255,176,0,.85); border-color:rgba(255,176,0,1); }
+.seat.sold{ background:rgba(255,95,86,.9); border-color:rgba(255,95,86,1); }
+.seat.pulse{ animation:seatpulse 600ms ease-out; }
+@keyframes seatpulse{
+  0%{ box-shadow:0 0 0 0 rgba(255,176,0,.6); }
+  100%{ box-shadow:0 0 0 9px rgba(255,176,0,0); }
+}
+
+.legend{
+  display:flex; gap:20px; flex-wrap:wrap;
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.12em;
+  color:var(--dim); text-transform:uppercase;
+  margin-top:auto; padding-top:var(--s4);
+}
+.legend span{ display:inline-flex; align-items:center; gap:7px; }
+.legend i{ width:9px; height:9px; display:inline-block; border-radius:1px; }
+.legend i.free{ background:rgba(126,255,196,.18); border:1px solid rgba(126,255,196,.3); }
+.legend i.lock{ background:var(--accent); }
+.legend i.sold{ background:var(--danger); }
+
+/* 对比条 */
+.compare{ display:flex; flex-direction:column; gap:10px; width:100%; }
+.compare .cbar{
+  display:grid; grid-template-columns:64px 1fr auto;
+  align-items:center; gap:10px;
+  font-family:var(--font-mono); font-size:10px; color:var(--muted);
+}
+.compare .cbar .track{
+  height:6px; background:rgba(126,255,196,.08); border-radius:1px; overflow:hidden;
+}
+.compare .cbar .fill{
+  height:100%; width:0;
+  transition:width 1200ms var(--ease);
+}
+.compare .cbar.bitmap .fill{ background:var(--phos); }
+.compare .cbar.rows .fill{ background:var(--danger); opacity:.75; }
+.compare .cbar .val{ font-variant-numeric:tabular-nums; color:var(--text); }
+
+/* =========================================================================
+   7. Lab 02 — Lua 原子锁座
+   ========================================================================= */
+.lua-wrap{
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s4);
+}
+@media (min-width:760px){ .lua-wrap{ grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); } }
+
+.chips{
+  display:flex; gap:10px; flex-wrap:wrap; align-items:center;
+  min-height:64px;
+}
+.chip{
+  font-family:var(--font-mono); font-size:13px; font-weight:500;
+  padding:10px 14px; min-width:56px; text-align:center;
+  border:1px solid var(--line-strong); border-radius:var(--r-sm);
+  color:var(--muted); background:var(--surface-2);
+  transition:all 240ms ease-out;
+  position:relative;
+}
+.chip .st{
+  display:block; font-size:9px; letter-spacing:.1em; color:var(--dim);
+  margin-top:2px; text-transform:uppercase;
+}
+.chip.scan{
+  border-color:var(--accent); color:var(--accent);
+  box-shadow:0 0 0 3px rgba(255,176,0,.12);
+}
+.chip.ok{ border-color:var(--phos); color:var(--phos); background:rgba(62,224,143,.1); }
+.chip.bad{ border-color:var(--danger); color:var(--danger); background:rgba(255,95,86,.1); }
+.chip.win{ border-color:var(--phos); color:#06120c; background:var(--phos); }
+.chip.win .st{ color:rgba(6,18,12,.65); }
+
+.code{
+  font-family:var(--font-mono); font-size:11.5px; line-height:1.95;
+  background:#070e0b; border:1px solid var(--line);
+  border-radius:var(--r-md); padding:14px 14px 14px 42px;
+  margin:0; overflow-x:auto; position:relative;
+  counter-reset:ln;
+}
+.code .ln{
+  display:block; white-space:pre; padding:0 6px; margin:0 -6px;
+  border-left:2px solid transparent;
+  transition:background-color 200ms ease-out, border-color 200ms ease-out, color 200ms ease-out;
+  color:#8ba79b;
+}
+.code .ln::before{
+  counter-increment:ln;
+  content:counter(ln);
+  position:absolute; left:12px; color:#33463e;
+  font-size:10px; text-align:right; width:18px;
+}
+.code .ln.hi{ background:rgba(255,176,0,.09); border-left-color:var(--accent); color:#e9d9b7; }
+.code .kw{ color:#ffb000; }
+.code .fn{ color:#7ee0b0; }
+.code .num{ color:#ff8f7a; }
+.code .cm{ color:#43564d; font-style:italic; }
+
+.verdict{
+  font-family:var(--font-mono); font-size:12px; letter-spacing:.04em;
+  padding:12px 14px; border:1px solid var(--line); border-left-width:2px;
+  border-radius:var(--r-sm); background:rgba(0,0,0,.25);
+  color:var(--muted); min-height:46px;
+  display:flex; align-items:center; gap:9px;
+  transition:border-color 240ms ease-out, color 240ms ease-out;
+}
+.verdict .tag{
+  font-size:9px; letter-spacing:.14em; padding:2px 6px;
+  border:1px solid currentColor; border-radius:2px; flex:none;
+}
+.verdict.bad{ border-left-color:var(--danger); color:#ffb3ae; }
+.verdict.good{ border-left-color:var(--phos); color:#a9f5cf; }
+.verdict.wait{ border-left-color:var(--dim); color:var(--dim); }
+
+/* =========================================================================
+   8. Lab 03 — 位运算求连座
+   ========================================================================= */
+.bitrows{ display:flex; flex-direction:column; gap:14px; }
+.bitrow{
+  display:grid; grid-template-columns:132px 1fr; gap:14px; align-items:center;
+}
+@media (max-width:560px){ .bitrow{ grid-template-columns:96px 1fr; gap:10px; } }
+.bitrow .lbl{
+  font-family:var(--font-mono); font-size:11px; color:var(--muted);
+  text-align:right; white-space:nowrap;
+}
+.bitrow .lbl.op{ color:var(--accent); }
+.bitrow .lbl.res{ color:var(--phos); font-weight:700; }
+
+.bits{ display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:4px; }
+.bit{
+  aspect-ratio:1.35;
+  display:grid; place-items:center;
+  font-family:var(--font-mono); font-size:13px; font-weight:700;
+  border:1px solid rgba(126,255,196,.12);
+  border-radius:2px;
+  color:#3b5249; background:rgba(126,255,196,.03);
+  transition:all 220ms ease-out;
+}
+.bit.one{ color:#06120c; background:rgba(62,224,143,.75); border-color:var(--phos); }
+.bit.zero{ color:#5c736a; }
+.bit.dim{ opacity:.28; }
+/* 移位后的“空位”用虚框表示 */
+.bit.pad{ border-style:dashed; border-color:rgba(126,255,196,.16); background:transparent; color:#2a3a33; }
+.bit.mark{ box-shadow:0 0 0 2px var(--accent); border-color:var(--accent); }
+.bit.hit{ background:var(--accent); border-color:var(--accent); color:#1a1200; }
+
+.axis{
+  display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:4px;
+  margin-left:146px; margin-bottom:6px;
+}
+@media (max-width:560px){ .axis{ margin-left:106px; } }
+.axis span{
+  text-align:center; font-family:var(--font-mono); font-size:9px; color:var(--dim);
+}
+
+.result-line{
+  margin-top:var(--s4); padding-top:var(--s4);
+  border-top:1px dashed var(--line);
+  font-family:var(--font-mono); font-size:12px;
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+  color:var(--muted);
+}
+.result-line .hl{ color:var(--accent); font-weight:700; }
+.result-line .seats{
+  display:inline-flex; gap:5px;
+}
+.result-line .seats b{
+  font-weight:500; font-size:11px; padding:3px 8px;
+  border:1px solid var(--accent); color:var(--accent); border-radius:2px;
+}
+
+/* =========================================================================
+   9. Lab 04 — CAS 竞速
+   ========================================================================= */
+.race{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  gap:clamp(8px,2vw,22px);
+  align-items:center;
+  margin:auto 0;
+  width:100%;
+}
+@media (max-width:640px){
+  .race{ grid-template-columns:1fr; gap:12px; }
+  .race .cas{ order:-1; }
+}
+
+.lane{ display:flex; flex-direction:column; gap:8px; }
+.lane.left{ align-items:flex-end; }
+.lane.right{ align-items:flex-start; }
+.lane .who{
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.12em;
+  text-transform:uppercase; color:var(--muted);
+  display:flex; align-items:center; gap:7px; width:100%;
+}
+.lane.left .who{ justify-content:flex-end; }
+.lane .who b{ color:var(--text); font-weight:500; }
+.lane .who i{
+  width:6px; height:6px; border-radius:50%; background:var(--dim); display:inline-block;
+  transition:background-color 200ms ease-out, box-shadow 200ms ease-out;
+}
+.lane.pay.active .who i{ background:var(--phos); box-shadow:0 0 8px var(--phos); }
+.lane.rel.active .who i{ background:var(--accent); box-shadow:0 0 8px var(--accent); }
+
+.lane .track{
+  height:2px; background:var(--line); position:relative; border-radius:2px;
+}
+.lane .track::after{
+  content:""; position:absolute; inset:0;
+  background:linear-gradient(to right, transparent, rgba(62,224,143,.5), transparent);
+  opacity:0; transition:opacity 200ms;
+}
+.lane.pay.active .track::after{ opacity:1; }
+
+.token{
+  font-family:var(--font-mono); font-size:11px; font-weight:500;
+  padding:7px 12px; border-radius:var(--r-sm);
+  background:var(--surface-2); border:1px solid var(--line-strong);
+  color:var(--muted); white-space:nowrap; width:fit-content;
+  display:inline-block;
+  transform:translateX(0);
+  /* 位移是这场竞速唯一的“表演”：token 向中间的 CAS 节点冲刺 */
+  transition:transform 760ms var(--ease),
+             color 200ms ease-out, border-color 200ms ease-out, background-color 200ms;
+}
+.lane.pay .token{ border-color:rgba(62,224,143,.4); color:#a9f5cf; }
+.lane.rel .token{ border-color:rgba(255,176,0,.4); color:#ffd98a; }
+.lane.pay.active .token{ transform:translateX(30%); }
+.lane.rel.active .token{ transform:translateX(-30%); }
+
+.cas{
+  border:1px solid var(--line-strong);
+  border-radius:var(--r-md);
+  background:#070e0b;
+  padding:14px;
+  min-width:186px;
+  text-align:center;
+  transition:border-color 240ms ease-out, box-shadow 240ms ease-out;
+}
+.cas code{
+  font-family:var(--font-mono); font-size:9.5px; line-height:1.7;
+  color:#6f8a7e; display:block; white-space:nowrap;
+}
+.cas .res{
+  font-family:var(--font-mono); font-size:20px; font-weight:700;
+  color:var(--dim); margin-top:8px; letter-spacing:.02em;
+  transition:color 200ms ease-out;
+}
+.cas .res small{ font-size:9px; letter-spacing:.14em; display:block; color:var(--dim); font-weight:400; margin-top:2px; }
+.cas.win-pay{ border-color:var(--phos); box-shadow:0 0 24px rgba(62,224,143,.16); }
+.cas.win-pay .res{ color:var(--phos); }
+.cas.win-rel{ border-color:var(--accent); box-shadow:0 0 24px rgba(255,176,0,.16); }
+.cas.win-rel .res{ color:var(--accent); }
+
+.outcome{
+  margin-top:var(--s4); padding:14px 16px;
+  border:1px solid var(--line); border-left:2px solid var(--dim);
+  border-radius:var(--r-sm); background:rgba(0,0,0,.3);
+  font-family:var(--font-mono); font-size:11.5px; line-height:1.85;
+  color:var(--muted); min-height:64px;
+  transition:border-color 240ms, color 240ms;
+}
+.outcome.good{ border-left-color:var(--phos); color:#a9f5cf; }
+.outcome.warn{ border-left-color:var(--danger); color:#ffb3ae; }
+.outcome b{ color:#fff; font-weight:700; }
+
+.race-controls{ display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.rc-btn{
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase;
+  padding:9px 14px; min-height:40px;
+  background:transparent; color:var(--muted);
+  border:1px solid var(--line); border-radius:2px; cursor:pointer;
+  transition:all var(--dur-fast) ease-out;
+}
+.rc-btn:hover{ color:var(--text); border-color:var(--line-strong); }
+.rc-btn[aria-pressed="true"]{
+  color:#1a1200; background:var(--accent); border-color:var(--accent);
+}
+
+/* =========================================================================
+   10. Lab 05 — 双通道释放
+   ========================================================================= */
+.pipes{ display:flex; flex-direction:column; gap:20px; margin:auto 0; width:100%; }
+.pipe{ display:grid; grid-template-columns:1fr; gap:8px; }
+.pipe-top{
+  display:flex; justify-content:space-between; align-items:baseline; gap:12px;
+  font-family:var(--font-mono); font-size:11px;
+}
+.pipe-top .name{ color:var(--text); display:flex; align-items:center; gap:8px; }
+.pipe-top .name em{
+  font-style:normal; font-size:9px; letter-spacing:.14em; padding:2px 6px;
+  border:1px solid currentColor; border-radius:2px; color:var(--phos);
+}
+.pipe.scan .pipe-top .name em{ color:var(--muted); }
+.pipe-top .meta{ color:var(--dim); font-size:10px; }
+
+.pipe-line{
+  height:26px; position:relative;
+  border-left:1px solid var(--line-strong);
+  border-right:1px solid var(--line-strong);
+  border-bottom:1px solid var(--line-strong);
+  border-radius:0 0 4px 4px;
+}
+.packet{
+  position:absolute; top:-5px; left:0;
+  width:10px; height:10px; border-radius:50%;
+  background:var(--phos); box-shadow:0 0 10px var(--phos);
+  opacity:0;
+}
+.pipe.scan .packet{ background:var(--accent); box-shadow:0 0 10px var(--accent); }
+.packet.run{ animation:travel 1500ms linear forwards; }
+@keyframes travel{
+  0%{ opacity:0; transform:translateX(0); }
+  8%{ opacity:1; }
+  92%{ opacity:1; }
+  100%{ opacity:0; transform:translateX(var(--dist, 100%)); }
+}
+
+.merge-node{
+  border:1px solid var(--line-strong); border-radius:var(--r-md);
+  background:#070e0b; padding:14px 18px; text-align:center;
+  transition:border-color 240ms, box-shadow 240ms;
+}
+.merge-node code{
+  font-family:var(--font-mono); font-size:11px; color:#8ba79b;
+  display:block; line-height:1.7;
+}
+.merge-node .hits{
+  display:flex; gap:8px; justify-content:center; margin-top:10px; flex-wrap:wrap;
+}
+.merge-node .hits span{
+  font-family:var(--font-mono); font-size:9.5px; letter-spacing:.08em;
+  padding:3px 8px; border:1px solid var(--line); border-radius:2px; color:var(--dim);
+  transition:all 200ms ease-out;
+}
+.merge-node .hits span.done{ border-color:var(--phos); color:var(--phos); background:rgba(62,224,143,.08); }
+.merge-node .hits span.skip{ border-color:var(--dim); color:var(--dim); }
+
+.tail{
+  margin-top:14px; display:flex; align-items:center; justify-content:center; gap:10px;
+  font-family:var(--font-mono); font-size:11px; color:var(--muted);
+}
+.tail .arrow{ color:var(--dim); }
+.tail .end{
+  padding:6px 12px; border:1px solid var(--line-strong); border-radius:2px;
+  color:var(--phos);
+}
+
+/* =========================================================================
+   11. Lab 06 — 自愈补偿
+   ========================================================================= */
+.heal{ display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s4); }
+@media (min-width:860px){ .heal{ grid-template-columns:1fr 1fr; } }
+
+.case{
+  border:1px solid var(--line);
+  border-radius:var(--r-md);
+  background:rgba(0,0,0,.22);
+  padding:18px;
+  display:flex; flex-direction:column; gap:14px;
+}
+.case h3{
+  margin:0; font-family:var(--font-cn); font-size:14px; font-weight:500;
+  color:var(--text); letter-spacing:.01em;
+  display:flex; align-items:center; gap:8px;
+}
+.case h3 .k{
+  font-family:var(--font-mono); font-size:9px; letter-spacing:.14em;
+  color:var(--accent); border:1px solid var(--accent); padding:2px 6px; border-radius:2px;
+  flex:none;
+}
+.chain{ display:flex; flex-direction:column; gap:0; }
+.node{
+  display:grid; grid-template-columns:18px 1fr; gap:12px;
+  padding-bottom:14px; position:relative;
+  opacity:.28; transition:opacity 260ms ease-out;
+}
+.node:last-child{ padding-bottom:0; }
+.node::before{
+  content:""; position:absolute; left:8px; top:14px; bottom:0; width:1px;
+  background:var(--line); transition:background-color 300ms;
+}
+.node:last-child::before{ display:none; }
+.node .dot{
+  width:9px; height:9px; border-radius:50%; margin-left:4px; margin-top:6px;
+  border:1px solid var(--line-strong); background:var(--surface);
+  transition:all 260ms ease-out; position:relative; z-index:1;
+}
+.node .txt{
+  font-family:var(--font-mono); font-size:11px; line-height:1.7; color:var(--muted);
+}
+.node .txt b{ color:var(--text); font-weight:500; display:block; }
+.node .txt span{ color:var(--dim); font-size:10px; }
+.node.on{ opacity:1; }
+.node.on .dot{ border-color:var(--phos); background:var(--phos); box-shadow:0 0 10px rgba(62,224,143,.5); }
+.node.on::before{ background:rgba(62,224,143,.35); }
+.node.fail .dot{ border-color:var(--danger); background:var(--danger); box-shadow:0 0 10px rgba(255,95,86,.5); }
+.node.fail .txt b{ color:#ffb3ae; }
+.node.fail::before{ background:rgba(255,95,86,.3); }
+.node.wait .dot{ border-color:var(--accent); background:transparent; animation:blink 1.4s ease-in-out infinite; }
+
+/* =========================================================================
+   12. 尾注
+   ========================================================================= */
+footer{
+  border-top:1px solid var(--line);
+  padding:var(--s6) 0 var(--s7);
+  position:relative; z-index:3;
+}
+.foot-grid{
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s4);
+  align-items:end;
+}
+@media (min-width:760px){ .foot-grid{ grid-template-columns:2fr 1fr; } }
+.foot-note{
+  font-size:13px; color:var(--dim); line-height:1.9; max-width:62ch; margin:0;
+}
+.foot-note b{ color:var(--muted); font-weight:500; }
+.sign{
+  font-family:var(--font-mono); font-size:10px; letter-spacing:.16em;
+  text-transform:uppercase; color:var(--dim); text-align:right;
+}
+.sign span{ color:var(--phos); }
+
+/* =========================================================================
+   小屏适配
+   kicker 的大字距是主要的横向溢出源：单行不折会撑宽整个 body，
+   导致后面所有内容按超宽容器排版、在视口里被裁掉。
+   ========================================================================= */
+@media (max-width:640px){
+  .kicker{
+    font-size:10px; letter-spacing:.16em;
+    flex-wrap:wrap; gap:8px 10px;
+  }
+  .kicker::after{ display:none; }
+  .stats{ grid-template-columns:repeat(2, minmax(0,1fr)); }
+  .seatgrid{ gap:2px; }
+  .readout{ padding-left:0; }
+  .sign{ text-align:left; }
+}
+@media (max-width:400px){
+  .shell{ padding:0 16px; }
+  .stats{ grid-template-columns:1fr 1fr; }
+}
+
+/* 动效降级：prefers-reduced-motion，或 URL 带 demo-still=1（静态预览/截图）时全关。
+   关掉无限循环动画是必须的——否则虚拟时钟无法推进，截图会停在动画中途。 */
+@media (prefers-reduced-motion: reduce){
+  html{ scroll-behavior:auto; }
+  *,*::before,*::after{
+    animation-duration:.001ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.001ms !important;
+  }
+  .reveal{ opacity:1; transform:none; }
+  .seat{ opacity:1; transform:none; }
+}
+
+html.still{ scroll-behavior:auto; }
+html.still *, html.still *::before, html.still *::after{
+  animation-duration:.001ms !important;
+  animation-delay:0ms !important;
+  animation-iteration-count:1 !important;
+  transition-duration:.001ms !important;
+}
+html.still .reveal{ opacity:1; transform:none; }
+html.still .seat{ opacity:1; transform:none; }
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<!-- 侧边导轨 -->
+<nav class="rail" aria-label="章节导航">
+  <a href="#lab-1" data-rail="lab-1">01 BITMAP</a>
+  <a href="#lab-2" data-rail="lab-2">02 LUA</a>
+  <a href="#lab-3" data-rail="lab-3">03 BITS</a>
+  <a href="#lab-4" data-rail="lab-4">04 CAS</a>
+  <a href="#lab-5" data-rail="lab-5">05 DUAL</a>
+  <a href="#lab-6" data-rail="lab-6">06 HEAL</a>
+</nav>
+
+<!-- ============================== HERO ============================== -->
+<header class="hero">
+  <div class="shell">
+    <div class="kicker reveal">Cinema Ticketing · Engineering Highlights</div>
+    <h1 class="reveal">座位不是行，<br><span class="line2">是<span class="swap">位</span>。</span></h1>
+    <p class="lede reveal">
+      星河影院票务云把「超卖、库存淤积、支付与释放互相打架」做成结构上不可能发生的事。
+      这里有六个决定，每一个都对应一段跑得起来的代码。
+    </p>
+
+    <dl class="stats reveal">
+      <div class="stat">
+        <dt>Java Files</dt>
+        <dd data-count="113">0</dd>
+      </div>
+      <div class="stat">
+        <dt>Maven Modules</dt>
+        <dd data-count="9">0</dd>
+      </div>
+      <div class="stat">
+        <dt>One Session Bitmap</dt>
+        <dd data-count="30">0<span class="unit">B</span></dd>
+      </div>
+      <div class="stat">
+        <dt>Duplicate Sales</dt>
+        <dd data-count="0">0</dd>
+      </div>
+    </dl>
+
+    <div class="hero-foot reveal">
+      <span class="bar" aria-hidden="true"></span>
+      <span>向下滚动 · 6 段可播放演示</span>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+
+  <!-- ========================== 01 BITMAP ========================== -->
+  <section class="lab" id="lab-1">
+    <div class="lab-head">
+      <span class="idx">01</span>
+      <h2 class="reveal">
+        用 30 字节，装下一整场电影
+        <span class="en-title">Bitmap as inventory</span>
+      </h2>
+      <p class="lab-desc reveal">
+        传统做法是每场次预生成 <code>session_seat</code> 行，锁座靠 <code>UPDATE ... WHERE status=0</code>
+        抢同一批热点行。这里改成每场一条 Redis Bitmap：座位状态不是行记录，是位。
+        偏移量必须紧凑连续（<code>(rowNo-1)*colCount+(colNo-1)</code>），否则 <code>SETBIT</code> 到十万位会瞬间分配 125KB。
+      </p>
+    </div>
+
+    <div class="stage-grid">
+      <div class="stage" id="stage-1">
+        <div class="stage-label">
+          <span>seat:occ:{sessionId} · 12 排 × 20 列</span>
+          <span class="live">LIVE</span>
+        </div>
+        <div class="screen-bar" aria-hidden="true"></div>
+        <div class="seatgrid" id="seatgrid" role="img" aria-label="12 排 20 列共 240 个座位的占用位图演示"></div>
+        <div class="legend">
+          <span><i class="free"></i>可售</span>
+          <span><i class="lock"></i>已锁</span>
+          <span><i class="sold"></i>已售</span>
+        </div>
+      </div>
+
+      <aside class="readout">
+        <div class="row">
+          <dt>Redis 键字节数</dt>
+          <dd class="phos" id="ro-bytes">0 <small>B</small></dd>
+        </div>
+        <div class="compare" aria-hidden="true">
+          <div class="cbar bitmap">
+            <span>BITMAP</span>
+            <div class="track"><div class="fill" id="fill-bitmap"></div></div>
+            <span class="val">30 B</span>
+          </div>
+          <div class="cbar rows">
+            <span>行记录</span>
+            <div class="track"><div class="fill" id="fill-rows"></div></div>
+            <span class="val">700,800 行</span>
+          </div>
+        </div>
+        <p>
+          10 厅 × 8 场/天 × 365 天 × 240 座 = <strong>70 万行冷数据</strong>。
+          位图方案下这些数字不进数据库，容量只与<strong>场次数</strong>成正比。
+        </p>
+        <button class="replay" data-replay="1" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 1 0 1.9-4.2M2.5 2v3.2h3.2"/>
+          </svg>
+          重播
+        </button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ========================== 02 LUA ========================== -->
+  <section class="lab" id="lab-2">
+    <div class="lab-head">
+      <span class="idx">02</span>
+      <h2 class="reveal">
+        多座位锁定：要么全成，要么一个都不动
+        <span class="en-title">Atomic via Lua · two passes</span>
+      </h2>
+      <p class="lab-desc reveal">
+        买 3 个座位，不能出现「锁了 2 个第 3 个失败」。Redis 单线程执行脚本，所以把判断和写入塞进同一段 Lua：
+        <strong>第一轮全查，第二轮全写</strong>。边查边写是错的——中途发现冲突时前面的位已经写脏了。
+      </p>
+    </div>
+
+    <div class="stage-grid">
+      <div class="stage">
+        <div class="stage-label">
+          <span>LOCK_SEATS · 一次往返完成判定</span>
+          <span class="live" id="lua-live">STANDBY</span>
+        </div>
+
+        <div class="lua-wrap">
+          <div style="display:flex;flex-direction:column;gap:14px;justify-content:center;">
+            <div class="chips" id="lua-chips" role="img" aria-label="三个座位的锁定过程"></div>
+            <div class="verdict wait" id="lua-verdict">
+              <span class="tag">WAIT</span><span>等待执行…</span>
+            </div>
+          </div>
+
+          <pre class="code" id="lua-code" aria-label="锁座 Lua 脚本"><span class="ln"><span class="kw">for</span> i = <span class="num">1</span>, #offsets <span class="kw">do</span></span><span class="ln">  <span class="kw">if</span> redis.call(<span class="fn">'GETBIT'</span>, KEYS[<span class="num">1</span>], offsets[i]) == <span class="num">1</span> <span class="kw">then</span></span><span class="ln">    <span class="kw">return</span> <span class="num">1</span>  <span class="cm">-- 一个不可售，全不改</span></span><span class="ln">  <span class="kw">end</span></span><span class="ln"><span class="kw">end</span></span><span class="ln"><span class="kw">for</span> i = <span class="num">1</span>, #offsets <span class="kw">do</span></span><span class="ln">  redis.call(<span class="fn">'SETBIT'</span>, KEYS[<span class="num">1</span>], offsets[i], <span class="num">1</span>)</span><span class="ln"><span class="kw">end</span></span><span class="ln"><span class="kw">return</span> <span class="num">0</span></span></pre>
+        </div>
+      </div>
+
+      <aside class="readout">
+        <div class="row">
+          <dt>网络往返</dt>
+          <dd class="phos">1 <small>次</small></dd>
+        </div>
+        <div class="row">
+          <dt>回滚分支</dt>
+          <dd class="amber">0 <small>行代码</small></dd>
+        </div>
+        <p>
+          脚本内只做位运算，不查库、不加锁、不遍历大集合。3 个座位两轮循环，
+          执行时间在<strong>微秒级</strong>，不会阻塞 Redis。
+        </p>
+        <p>
+          幂等另走一条路：<code>memberId+requestId</code> 先拦一道，
+          DB 的 <code>uk_order_request</code> 唯一索引兜底。
+        </p>
+        <button class="replay" data-replay="2" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 1 0 1.9-4.2M2.5 2v3.2h3.2"/>
+          </svg>
+          重播
+        </button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ========================== 03 BIT HACK ========================== -->
+  <section class="lab" id="lab-3">
+    <div class="lab-head">
+      <span class="idx">03</span>
+      <h2 class="reveal">
+        连座推荐是一次位运算，不是循环扫描
+        <span class="en-title">Adjacency in O(need)</span>
+      </h2>
+      <p class="lab-desc reveal">
+        逐座 <code>GETBIT</code> 判断 20 次 = 20 次网络往返。正确做法是一次取回整场位图，
+        在应用内做 <code>run &amp;= available &gt;&gt;&gt; i</code>：一次求出「所有能坐下 n 连座的起点」，
+        复杂度 O(need)，而 need 是购票张数。
+      </p>
+    </div>
+
+    <div class="stage-grid">
+      <div class="stage">
+        <div class="stage-label">
+          <span>startsOfRun(available, need=3)</span>
+          <span class="live" id="bits-live">STANDBY</span>
+        </div>
+
+        <div class="axis" aria-hidden="true">
+          <span>1</span><span>2</span><span>3</span><span>4</span>
+          <span>5</span><span>6</span><span>7</span><span>8</span>
+        </div>
+
+        <div class="bitrows" id="bitrows">
+          <div class="bitrow">
+            <span class="lbl">available</span>
+            <div class="bits" id="row-avail"></div>
+          </div>
+          <div class="bitrow">
+            <span class="lbl op">available &gt;&gt;&gt; 1</span>
+            <div class="bits" id="row-s1"></div>
+          </div>
+          <div class="bitrow">
+            <span class="lbl res">run ∧= 上面</span>
+            <div class="bits" id="row-r1"></div>
+          </div>
+          <div class="bitrow">
+            <span class="lbl op">available &gt;&gt;&gt; 2</span>
+            <div class="bits" id="row-s2"></div>
+          </div>
+          <div class="bitrow">
+            <span class="lbl res">starts</span>
+            <div class="bits" id="row-r2"></div>
+          </div>
+        </div>
+
+        <div class="result-line" id="bits-result">
+          <span>起点集合 = <span class="hl">—</span></span>
+        </div>
+      </div>
+
+      <aside class="readout">
+        <div class="row">
+          <dt>单场读取</dt>
+          <dd class="phos">1 <small>次 GET</small></dd>
+        </div>
+        <div class="row">
+          <dt>复杂度</dt>
+          <dd>O(need) <small>≈ O(1)</small></dd>
+        </div>
+        <p>
+          拿到起点后按「横向居中 × 2 + 纵向黄金排」打分，取前 3 组返回。
+          偏好可配置，情侣区、无障碍区单独加权。
+        </p>
+        <p>
+          单排上限 <strong>64 座</strong>——一个 long 的位宽。超出在建厅时直接拒绝，
+          而不是静默降级。
+        </p>
+        <button class="replay" data-replay="3" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 1 0 1.9-4.2M2.5 2v3.2h3.2"/>
+          </svg>
+          重播
+        </button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ========================== 04 CAS RACE ========================== -->
+  <section class="lab" id="lab-4">
+    <div class="lab-head">
+      <span class="idx">04</span>
+      <h2 class="reveal">
+        支付和超时释放同时到达，谁会赢
+        <span class="en-title">The CAS race · money at stake</span>
+      </h2>
+      <p class="lab-desc reveal">
+        两个线程对同一行订单做 CAS，只有一个成功。释放先赢时，
+        <strong>钱已经到了但座位没了</strong>——这时不退款就是资金事故。
+        这段分支是所有票务系统最容易漏掉的 30 行。
+      </p>
+    </div>
+
+    <div class="stage-grid">
+      <div class="stage">
+        <div class="stage-label">
+          <span>order · 单行 CAS 竞速</span>
+          <span class="live" id="race-live">STANDBY</span>
+        </div>
+
+        <div class="race">
+          <div class="lane left pay" id="lane-pay">
+            <div class="who"><b>支付回调</b><i></i></div>
+            <div class="token" id="token-pay">10 → 20 已支付</div>
+            <div class="track"></div>
+          </div>
+
+          <div class="cas" id="cas-box">
+            <code>UPDATE `order` SET status=?<br>WHERE id=? AND status=10</code>
+            <div class="res" id="cas-res">—<small>AFFECTED ROWS</small></div>
+          </div>
+
+          <div class="lane right rel" id="lane-rel">
+            <div class="who"><i></i><b>超时释放</b></div>
+            <div class="token" id="token-rel">10 → 90 已取消</div>
+            <div class="track"></div>
+          </div>
+        </div>
+
+        <div class="outcome" id="race-outcome">
+          点击下方按钮，看两种时序各自会发生什么。
+        </div>
+
+        <div class="race-controls">
+          <button class="rc-btn" data-race="pay" type="button" aria-pressed="false">支付先到</button>
+          <button class="rc-btn" data-race="rel" type="button" aria-pressed="false">释放先到</button>
+        </div>
+      </div>
+
+      <aside class="readout">
+        <div class="row">
+          <dt>资金风险分支</dt>
+          <dd class="amber">必须实现</dd>
+        </div>
+        <p>
+          同一条 <code>UPDATE ... WHERE status=10</code> 同时解决三件事：
+          <strong>重复消费、并发释放、误释放已支付订单</strong>。
+        </p>
+        <p>
+          出票时若撞上 <code>uk_session_seat</code> 唯一索引，同样走退款——
+          唯一索引是最后一道防线，不是可选项。
+        </p>
+        <button class="replay" data-replay="4" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 1 0 1.9-4.2M2.5 2v3.2h3.2"/>
+          </svg>
+          重播
+        </button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ========================== 05 DUAL CHANNEL ========================== -->
+  <section class="lab" id="lab-5">
+    <div class="lab-head">
+      <span class="idx">05</span>
+      <h2 class="reveal">
+        两条释放通道，收敛到同一段逻辑
+        <span class="en-title">Dual-channel release</span>
+      </h2>
+      <p class="lab-desc reveal">
+        延迟消息负责准时（落 <code>delay_task</code> 表，进程重启不丢），扫表任务负责兜底
+        （加 1 分钟偏移，避免和主通道打同一批）。两条路都调同一个 <code>cancelIfExpired</code>，
+        所以重复执行无副作用。
+      </p>
+    </div>
+
+    <div class="stage-grid">
+      <div class="stage">
+        <div class="stage-label">
+          <span>release pipeline · 15 min TTL</span>
+          <span class="live" id="pipes-live">STANDBY</span>
+        </div>
+
+        <div class="pipes">
+          <div class="pipe mq" id="pipe-mq">
+            <div class="pipe-top">
+              <span class="name"><em>MAIN</em>延迟消息</span>
+              <span class="meta">delay_task + ScheduledExecutor · 重试 3 次</span>
+            </div>
+            <div class="pipe-line"><span class="packet" id="pkt-mq"></span></div>
+          </div>
+
+          <div class="pipe scan" id="pipe-scan">
+            <div class="pipe-top">
+              <span class="name"><em>FALLBACK</em>扫表兜底</span>
+              <span class="meta">每 60s · lock_expire_at &lt; now - 1min</span>
+            </div>
+            <div class="pipe-line"><span class="packet" id="pkt-scan"></span></div>
+          </div>
+
+          <div class="merge-node">
+            <code>cancelIfExpired(orderNo) · 10 → 90 · 成功才清位</code>
+            <div class="hits">
+              <span id="hit-1">第 1 次：—</span>
+              <span id="hit-2">第 2 次：—</span>
+            </div>
+          </div>
+
+          <div class="tail">
+            <span>CAS 成功</span>
+            <span class="arrow">──▶</span>
+            <span class="end">SETBIT seat 0</span>
+            <span class="arrow">──▶</span>
+            <span>座位回到可售池</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="readout">
+        <div class="row">
+          <dt>MQ 丢失时</dt>
+          <dd class="phos">扫表兜住</dd>
+        </div>
+        <div class="row">
+          <dt>重复执行</dt>
+          <dd>0 <small>副作用</small></dd>
+        </div>
+        <p>
+          接口化设计：接 RocketMQ 只需新增一个 <code>DelayMessagePublisher</code> 实现，
+          业务代码不动。
+        </p>
+        <p>
+          释放座位也走 Lua 批量清位，避免「解锁到一半，别人看到部分座位可用」。
+        </p>
+        <button class="replay" data-replay="5" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 1 0 1.9-4.2M2.5 2v3.2h3.2"/>
+          </svg>
+          重播
+        </button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ========================== 06 SELF HEAL ========================== -->
+  <section class="lab" id="lab-6">
+    <div class="lab-head">
+      <span class="idx">06</span>
+      <h2 class="reveal">
+        对不上账的时候，机器自己收尾
+        <span class="en-title">Self-healing compensations</span>
+      </h2>
+      <p class="lab-desc reveal">
+        Redis 写入成功但数据库事务回滚、改签释放旧座位失败——这类「一半成功」的状态不会自己消失。
+        两个补偿路径分别处理，都留了可核对的落点。
+      </p>
+    </div>
+
+    <div class="stage-grid" style="grid-template-columns:minmax(0,1fr);">
+      <div class="stage">
+        <div class="stage-label">
+          <span>compensation paths</span>
+          <span class="live" id="heal-live">STANDBY</span>
+        </div>
+
+        <div class="heal">
+          <div class="case" id="case-a">
+            <h3><span class="k">CASE A</span>事务回滚 → 释放已锁座位</h3>
+            <div class="chain">
+              <div class="node"><span class="dot"></span><span class="txt"><b>Lua 锁座成功</b><span>bitmap 已置位</span></span></div>
+              <div class="node"><span class="dot"></span><span class="txt"><b>落库失败</b><span>唯一索引冲突 / 连接中断</span></span></div>
+              <div class="node"><span class="dot"></span><span class="txt"><b>afterCompletion(ROLLED_BACK)</b><span>TransactionSynchronization 钩子</span></span></div>
+              <div class="node"><span class="dot"></span><span class="txt"><b>SETBIT 0</b><span>座位立刻可售，用户无感</span></span></div>
+            </div>
+          </div>
+
+          <div class="case" id="case-b">
+            <h3><span class="k">CASE B</span>改签旧座释放失败 → 定时补清</h3>
+            <div class="chain">
+              <div class="node"><span class="dot"></span><span class="txt"><b>先占新座</b><span>失败直接返回，什么都没变</span></span></div>
+              <div class="node"><span class="dot"></span><span class="txt"><b>事务提交成功</b><span>change_record 落库</span></span></div>
+              <div class="node"><span class="dot"></span><span class="txt"><b>释放旧座失败</b><span>只记日志，不影响改签结果</span></span></div>
+              <div class="node"><span class="dot"></span><span class="txt"><b>old_released = 0</b><span>60s 后补偿任务扫描补清</span></span></div>
+            </div>
+          </div>
+        </div>
+
+        <p style="margin:var(--s4) 0 0;font-size:13px;color:var(--dim);line-height:1.85;">
+          取舍写在注释里：<b style="color:var(--muted);font-weight:500;">宁可泄漏座位，不可让用户丢票</b>。
+          座位泄漏能被定时任务找回，用户的票丢了找不回。
+        </p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="shell foot-grid">
+    <p class="foot-note">
+      <b>说明：</b>本页所有数字来自源码与本地实测（30 线程抢 1 座：1 成功 / 29 被拒 / 重复售出 0）。
+      未产出 5000 线程 P99 压测报告，页面不虚构性能指标。演示动效为原理还原，非生产监控回放。
+    </p>
+    <div class="sign">
+      Xinghe Cinema Cloud<br>
+      <span>6 HIGHLIGHTS · 2026</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+/* =========================================================================
+   工具：序列控制
+   每次播放领一个 token，旧的序列在 await 之后自动失效，避免重播时动画打架。
+   ========================================================================= */
+const REDUCE = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  || new URLSearchParams(location.search).has('demo-still');
+/* 截图/静态预览模式下关掉平滑滚动，让锚点立即到位 */
+if (REDUCE) document.documentElement.classList.add('still');
+const TOKENS = new Map();
+
+function newRun(key){
+  const id = (TOKENS.get(key) || 0) + 1;
+  TOKENS.set(key, id);
+  return id;
+}
+function alive(key, id){ return TOKENS.get(key) === id; }
+function sleep(ms){ return REDUCE ? Promise.resolve() : new Promise(r => setTimeout(r, ms)); }
+
+/* 数字滚动：用 rAF + easeOutCubic。suffix 支持 HTML（只用于本地常量，不接收外部输入） */
+function animateNumber(el, to, dur = 900, suffix = ''){
+  if (REDUCE){ el.innerHTML = to + suffix; return; }
+  const t0 = performance.now();
+  function tick(now){
+    /* clamp：虚拟时钟或首帧时间戳可能早于 t0，不夹住会算出负进度 */
+    const p = Math.max(0, Math.min(1, (now - t0) / dur));
+    const eased = 1 - Math.pow(1 - p, 3);
+    const v = Math.round(to * eased);
+    el.innerHTML = v.toLocaleString('en-US') + suffix;
+    if (p < 1) requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+/* =========================================================================
+   01 · 座位位图
+   ========================================================================= */
+const ROWS = 12, COLS = 20;
+const stage1 = document.getElementById('stage-1');
+const seatgrid = document.getElementById('seatgrid');
+const seatEls = [];
+
+(function buildSeats(){
+  for (let r = 0; r < ROWS; r++){
+    for (let c = 0; c < COLS; c++){
+      const d = document.createElement('i');
+      d.className = 'seat';
+      d.style.setProperty('--rd', r);
+      seatgrid.appendChild(d);
+      seatEls.push(d);
+    }
+  }
+})();
+
+/* 预置：第 5 排（索引 4）中间已被占用，模拟真实场次 */
+const PRE_OCCUPIED = [4 * COLS + 7, 4 * COLS + 8, 4 * COLS + 9, 4 * COLS + 10];
+const PRE_SOLD = [4 * COLS + 8, 4 * COLS + 9];
+
+async function playBitmap(){
+  const id = newRun('s1');
+  const bytesEl = document.getElementById('ro-bytes');
+  const fillBitmap = document.getElementById('fill-bitmap');
+  const fillRows = document.getElementById('fill-rows');
+
+  seatEls.forEach(s => s.className = 'seat');
+  seatgrid.classList.remove('on');
+  bytesEl.innerHTML = '0 <small>B</small>';
+  fillBitmap.style.width = '0';
+  fillRows.style.width = '0';
+
+  await sleep(60);
+  if (!alive('s1', id)) return;
+  seatgrid.classList.add('on');
+
+  await sleep(REDUCE ? 0 : 900);
+  if (!alive('s1', id)) return;
+
+  /* 逐位点亮：先锁后售，制造节奏 */
+  for (let i = 0; i < seatEls.length; i++){
+    if (!PRE_OCCUPIED.includes(i)) continue;
+    const el = seatEls[i];
+    el.classList.add(PRE_SOLD.includes(i) ? 'sold' : 'locked');
+    el.classList.add('pulse');
+    if (!REDUCE) await sleep(110);
+    if (!alive('s1', id)) return;
+  }
+
+  await sleep(240);
+  if (!alive('s1', id)) return;
+
+  animateNumber(bytesEl, 30, 900, ' <small>B</small>');
+  fillBitmap.style.width = '6%';
+  fillRows.style.width = '100%';
+}
+
+/* =========================================================================
+   02 · Lua 原子锁座
+   ========================================================================= */
+const luaChips = document.getElementById('lua-chips');
+const luaVerdict = document.getElementById('lua-verdict');
+const luaCode = document.getElementById('lua-code');
+const luaLive = document.getElementById('lua-live');
+
+/* 三个座位偏移量。哪一位被别人占，由每一轮的 takenIndex 决定 */
+const CHIP_LABELS = ['42', '43', '44'];
+
+function buildChips(){
+  luaChips.innerHTML = '';
+  CHIP_LABELS.forEach((label, i) => {
+    const d = document.createElement('div');
+    d.className = 'chip';
+    d.dataset.i = i;
+    d.innerHTML = `${label}<span class="st">off</span>`;
+    luaChips.appendChild(d);
+  });
+}
+function chips(){ return [...luaChips.children]; }
+function setVerdict(cls, tag, text){
+  luaVerdict.className = 'verdict ' + cls;
+  luaVerdict.innerHTML = `<span class="tag">${tag}</span><span>${text}</span>`;
+}
+function codeLines(){ return [...luaCode.querySelectorAll('.ln')]; }
+function clearCode(){ codeLines().forEach(l => l.classList.remove('hi')); }
+
+/* 执行一轮 GETBIT 扫描。takenIndex = 该轮被占的位（-1 表示全空）。
+   返回 true=全通过；false=命中冲突；null=序列已被新的播放抢占。 */
+async function luaPass(id, takenIndex){
+  for (let i = 0; i < CHIP_LABELS.length; i++){
+    const c = chips()[i];
+    c.classList.add('scan');
+    await sleep(360);
+    if (!alive('s2', id)) return null;
+
+    if (i === takenIndex){
+      c.classList.remove('scan');
+      c.classList.add('bad');
+      c.querySelector('.st').textContent = 'GETBIT=1';
+      return false;
+    }
+    c.classList.remove('scan');
+    c.classList.add('ok');
+    c.querySelector('.st').textContent = 'GETBIT=0';
+    await sleep(110);
+    if (!alive('s2', id)) return null;
+  }
+  return true;
+}
+
+function resetChips(){
+  chips().forEach(x => {
+    x.classList.remove('scan', 'bad', 'ok', 'win');
+    x.querySelector('.st').textContent = 'off';
+  });
+}
+
+async function playLua(){
+  const id = newRun('s2');
+  buildChips();
+  clearCode();
+  luaLive.textContent = 'RUNNING';
+  setVerdict('wait', 'WAIT', '准备锁定 42 / 43 / 44…');
+  await sleep(500);
+  if (!alive('s2', id)) return;
+
+  /* ---------- 第一轮：43 已被他人占位 ---------- */
+  setVerdict('wait', 'PASS 1', '第一轮：逐个 GETBIT，只读不写');
+  clearCode();
+  codeLines()[0]?.classList.add('hi');
+
+  const first = await luaPass(id, 1);
+  if (first === null) return;
+
+  if (first === false){
+    clearCode();
+    codeLines()[2]?.classList.add('hi');
+    setVerdict('bad', 'RETURN 1', '43 位已置位 → 立即返回，一个 SETBIT 都没执行');
+    await sleep(820);
+    if (!alive('s2', id)) return;
+    resetChips();
+    clearCode();
+    setVerdict('bad', 'NO WRITE', '不是回滚，是压根没写。三个位全部保持原样');
+  }
+
+  /* ---------- 第二轮：43 被释放，用同一批座位重跑 ---------- */
+  await sleep(1150);
+  if (!alive('s2', id)) return;
+  buildChips();
+  clearCode();
+  setVerdict('wait', 'RETRY', '43 位被释放，用同一批座位重新执行');
+  codeLines()[0]?.classList.add('hi');
+  await sleep(480);
+  if (!alive('s2', id)) return;
+
+  const second = await luaPass(id, -1);
+  if (second === null) return;
+
+  await sleep(240);
+  if (!alive('s2', id)) return;
+  clearCode();
+  codeLines()[5]?.classList.add('hi');
+  setVerdict('wait', 'PASS 2', '第二轮：全部通过判定，开始置位');
+
+  for (let i = 0; i < CHIP_LABELS.length; i++){
+    const c = chips()[i];
+    c.classList.add('win');
+    c.querySelector('.st').textContent = 'SETBIT=1';
+    await sleep(230);
+    if (!alive('s2', id)) return;
+  }
+
+  clearCode();
+  codeLines()[8]?.classList.add('hi');
+  setVerdict('good', 'RETURN 0', '3 个座位一次往返全部锁定，中间态从未出现');
+  luaLive.textContent = 'DONE';
+}
+
+/* =========================================================================
+   03 · 位运算求连座
+   ========================================================================= */
+const BIT_ROWS = {
+  avail: document.getElementById('row-avail'),
+  s1:    document.getElementById('row-s1'),
+  r1:    document.getElementById('row-r1'),
+  s2:    document.getElementById('row-s2'),
+  r2:    document.getElementById('row-r2')
+};
+
+/* 8 位演示：座位 1..8，1 表示可售。座 4/5/6/7 空 → [0,0,0,1,1,1,1,0] */
+const AVAIL = [0,0,0,1,1,1,1,0];
+
+function makeBits(container, values, opts = {}){
+  container.innerHTML = '';
+  values.forEach((v, i) => {
+    const b = document.createElement('i');
+    b.className = 'bit ' + (v ? 'one' : 'zero');
+    b.textContent = v;
+    /* padUntil：右移后左侧补进来的空位，用虚线框区别于真实的 0 */
+    if (opts.padUntil !== undefined && i < opts.padUntil) b.classList.add('pad', 'zero');
+    container.appendChild(b);
+  });
+}
+/* 位运算语义：out[i] = arr[i + n]，即整排向右移 n 位，高位补 0 */
+function shiftBits(arr, n){
+  const out = new Array(arr.length).fill(0);
+  for (let i = 0; i < arr.length - n; i++) out[i] = arr[i + n];
+  return out;
+}
+function andArr(a, b){ return a.map((v, i) => v & b[i]); }
+
+async function playBits(){
+  const id = newRun('s3');
+  const live = document.getElementById('bits-live');
+  const result = document.getElementById('bits-result');
+  live.textContent = 'RUNNING';
+  result.innerHTML = '<span>起点集合 = <span class="hl">—</span></span>';
+
+  const s1 = shiftBits(AVAIL, 1);
+  const r1 = andArr(AVAIL, s1);
+  const s2 = shiftBits(AVAIL, 2);
+  const r2 = andArr(AVAIL, s2);
+
+  /* 逐行构建，初始全暗 */
+  Object.entries(BIT_ROWS).forEach(([, el]) => { el.innerHTML = ''; });
+
+  const rows = [
+    { key: 'avail', data: AVAIL, padUntil: undefined },
+    { key: 's1',    data: s1,    padUntil: 1 },
+    { key: 'r1',    data: r1,    padUntil: undefined },
+    { key: 's2',    data: s2,    padUntil: 2 },
+    { key: 'r2',    data: r2,    padUntil: undefined }
+  ];
+
+  for (const r of rows){
+    makeBits(BIT_ROWS[r.key], r.data, { padUntil: r.padUntil });
+    if (!REDUCE) await sleep(420);
+    if (!alive('s3', id)) return;
+  }
+
+  /* 标记最终起点 */
+  await sleep(300);
+  if (!alive('s3', id)) return;
+  const startBits = [...BIT_ROWS.r2.children];
+  startBits.forEach((b, i) => { if (r2[i]) b.classList.add('hit'); });
+
+  await sleep(280);
+  if (!alive('s3', id)) return;
+  result.innerHTML = `
+    <span>起点里剩两个 1 → 第 <span class="hl">4</span> 座与第 <span class="hl">5</span> 座都能起 3 连座</span>
+    <span class="seats"><b>4</b><b>5</b><b>6</b></span>
+  `;
+  live.textContent = 'DONE';
+}
+
+/* =========================================================================
+   04 · CAS 竞速
+   ========================================================================= */
+const lanePay = document.getElementById('lane-pay');
+const laneRel = document.getElementById('lane-rel');
+const tokenPay = document.getElementById('token-pay');
+const tokenRel = document.getElementById('token-rel');
+const casBox = document.getElementById('cas-box');
+const casRes = document.getElementById('cas-res');
+const raceOutcome = document.getElementById('race-outcome');
+const raceLive = document.getElementById('race-live');
+const raceBtns = [...document.querySelectorAll('[data-race]')];
+
+function resetRace(){
+  lanePay.classList.remove('active');
+  laneRel.classList.remove('active');
+  casBox.classList.remove('win-pay','win-rel');
+  casRes.innerHTML = '—<small>AFFECTED ROWS</small>';
+  raceOutcome.className = 'outcome';
+  raceOutcome.textContent = '点击下方按钮，看两种时序各自会发生什么。';
+}
+
+async function racePayFirst(){
+  const id = newRun('s4');
+  resetRace();
+  raceLive.textContent = 'RUNNING';
+  raceOutcome.textContent = '两个线程同时执行 CAS，支付回调先一步到达…';
+
+  lanePay.classList.add('active');
+  await sleep(700);
+  if (!alive('s4', id)) return;
+
+  casBox.classList.add('win-pay');
+  casRes.innerHTML = '1<small>AFFECTED ROWS</small>';
+  raceOutcome.className = 'outcome good';
+  raceOutcome.innerHTML = '支付先赢：订单 <b>10 → 20</b>。释放任务的 CAS 影响 <b>0 行</b>，自动放弃——<b>座位保留，正常出票</b>。';
+
+  await sleep(900);
+  if (!alive('s4', id)) return;
+  laneRel.classList.add('active');
+  await sleep(400);
+  if (!alive('s4', id)) return;
+  raceOutcome.innerHTML += '<br>&nbsp;&nbsp;└ 释放侧看到 0 行：不是失败，是「别人先做了」，直接 return。';
+  raceLive.textContent = 'DONE';
+}
+
+async function raceRelFirst(){
+  const id = newRun('s4');
+  resetRace();
+  raceLive.textContent = 'RUNNING';
+  raceOutcome.textContent = '两个线程同时执行 CAS，这次是超时释放先到…';
+
+  laneRel.classList.add('active');
+  await sleep(700);
+  if (!alive('s4', id)) return;
+
+  casBox.classList.add('win-rel');
+  casRes.innerHTML = '1<small>AFFECTED ROWS</small>';
+  raceOutcome.className = 'outcome warn';
+  raceOutcome.innerHTML = '释放先赢：订单 <b>10 → 90 已取消</b>，座位被清位。支付回调的 CAS 影响 <b>0 行</b>——<b>钱收了，票没了</b>。';
+
+  await sleep(700);
+  if (!alive('s4', id)) return;
+  lanePay.classList.add('active');
+  await sleep(400);
+  if (!alive('s4', id)) return;
+
+  casRes.innerHTML = '0<small>PAY CAS FAILED</small>';
+  raceOutcome.innerHTML += '<br>&nbsp;&nbsp;└ 检查 CAS 结果 → 订单已是 CANCELED → <b>立即原路退款 + 落退款流水</b>。';
+  raceLive.textContent = 'REFUND';
+}
+
+raceBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    const which = btn.dataset.race;
+    raceBtns.forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    if (which === 'pay') racePayFirst(); else raceRelFirst();
+  });
+});
+
+/* =========================================================================
+   05 · 双通道释放
+   ========================================================================= */
+const pktMq = document.getElementById('pkt-mq');
+const pktScan = document.getElementById('pkt-scan');
+const hit1 = document.getElementById('hit-1');
+const hit2 = document.getElementById('hit-2');
+const pipesLive = document.getElementById('pipes-live');
+
+function firePacket(el){
+  el.classList.remove('run');
+  /* 强制回流，让动画可以重复触发 */
+  void el.offsetWidth;
+  el.style.setProperty('--dist', `${el.parentElement.clientWidth - 12}px`);
+  el.classList.add('run');
+}
+
+async function playPipes(){
+  const id = newRun('s5');
+  pipesLive.textContent = 'RUNNING';
+  hit1.className = ''; hit1.textContent = '第 1 次：—';
+  hit2.className = ''; hit2.textContent = '第 2 次：—';
+
+  /* 主通道先到 */
+  firePacket(pktMq);
+  await sleep(REDUCE ? 0 : 1500);
+  if (!alive('s5', id)) return;
+  hit1.className = 'done';
+  hit1.textContent = '第 1 次：1 行 ✓ 释放';
+
+  /* 兜底通道随后到达，CAS 必须 0 行 */
+  await sleep(600);
+  if (!alive('s5', id)) return;
+  firePacket(pktScan);
+  await sleep(REDUCE ? 0 : 1500);
+  if (!alive('s5', id)) return;
+  hit2.className = 'skip';
+  hit2.textContent = '第 2 次：0 行 → 跳过';
+
+  pipesLive.textContent = 'DONE';
+}
+
+/* =========================================================================
+   06 · 自愈补偿
+   ========================================================================= */
+async function playHeal(){
+  const id = newRun('s6');
+  const live = document.getElementById('heal-live');
+  live.textContent = 'RUNNING';
+
+  const caseA = [...document.querySelectorAll('#case-a .node')];
+  const caseB = [...document.querySelectorAll('#case-b .node')];
+  [...caseA, ...caseB].forEach(n => n.className = 'node');
+
+  /* A 组：正常 → 失败 → 钩子 → 清位 */
+  const seqA = ['on', 'fail', 'on', 'on'];
+  for (let i = 0; i < caseA.length; i++){
+    caseA[i].classList.add(seqA[i]);
+    if (!REDUCE) await sleep(520);
+    if (!alive('s6', id)) return;
+  }
+
+  await sleep(300);
+  if (!alive('s6', id)) return;
+
+  /* B 组：正常 → 提交 → 失败 → 待补 */
+  const seqB = ['on', 'on', 'fail', 'wait'];
+  for (let i = 0; i < caseB.length; i++){
+    caseB[i].classList.add(seqB[i]);
+    if (!REDUCE) await sleep(520);
+    if (!alive('s6', id)) return;
+  }
+
+  await sleep(500);
+  if (!alive('s6', id)) return;
+  caseB[3].classList.remove('wait');
+  caseB[3].classList.add('on');
+  live.textContent = 'DONE';
+}
+
+/* =========================================================================
+   编排：进入视口时播放
+   ========================================================================= */
+const PLAYERS = {
+  'lab-1': { key: 's1', fn: playBitmap },
+  'lab-2': { key: 's2', fn: playLua },
+  'lab-3': { key: 's3', fn: playBits },
+  'lab-4': { key: 's4', fn: () => racePayFirst() },
+  'lab-5': { key: 's5', fn: playPipes },
+  'lab-6': { key: 's6', fn: playHeal }
+};
+
+const played = new Set();
+
+const labObserver = new IntersectionObserver((entries) => {
+  entries.forEach(entry => {
+    if (!entry.isIntersecting) return;
+    const pid = entry.target.id;
+    const p = PLAYERS[pid];
+    if (!p || played.has(pid)) return;
+    played.add(pid);
+    /* 稍等布局稳定再播，避免首帧尺寸为 0 */
+    setTimeout(() => p.fn(), 120);
+  });
+}, { threshold: 0.28 });
+
+document.querySelectorAll('.lab').forEach(l => labObserver.observe(l));
+
+/* 重播按钮 */
+document.querySelectorAll('[data-replay]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const n = btn.dataset.replay;
+    const map = { '1': playBitmap, '2': playLua, '3': playBits, '4': () => racePayFirst(), '5': playPipes, '6': playHeal };
+    map[n]?.();
+  });
+});
+
+/* 导轨高亮 */
+const railLinks = [...document.querySelectorAll('[data-rail]')];
+const railObserver = new IntersectionObserver((entries) => {
+  entries.forEach(e => {
+    if (!e.isIntersecting) return;
+    railLinks.forEach(a => a.classList.toggle('on', a.dataset.rail === e.target.id));
+  });
+}, { threshold: 0.4, rootMargin: '-15% 0px -35% 0px' });
+
+railLinks.forEach(a => {
+  const target = document.getElementById(a.dataset.rail);
+  if (target) railObserver.observe(target);
+});
+
+/* 滚动入场 */
+const revealObserver = new IntersectionObserver((entries) => {
+  entries.forEach(e => {
+    if (e.isIntersecting){
+      e.target.classList.add('in');
+      revealObserver.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.12 });
+
+document.querySelectorAll('.reveal').forEach(el => revealObserver.observe(el));
+
+/* Hero 指标计数：首屏直接播，不等滚动 */
+window.addEventListener('load', () => {
+  document.querySelectorAll('.stats [data-count]').forEach((el, i) => {
+    const target = Number(el.dataset.count);
+    const unit = el.querySelector('.unit')?.outerHTML || '';
+    setTimeout(() => {
+      if (REDUCE){
+        el.innerHTML = target.toLocaleString('en-US') + unit;
+        return;
+      }
+      const t0 = performance.now();
+      const dur = 1000;
+      function tick(now){
+        const p = Math.max(0, Math.min(1, (now - t0) / dur));
+        const eased = 1 - Math.pow(1 - p, 3);
+        el.innerHTML = Math.round(target * eased).toLocaleString('en-US') + unit;
+        if (p < 1) requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    }, 700 + i * 90);
+  });
+
+});
+
+/* 兜底：REDUCE 模式下把 lab-1 的最终态直接呈现（只落预置座位，不是整片刷满） */
+function paintBitmapFinal(){
+  seatgrid.classList.add('on');
+  seatEls.forEach((el, i) => {
+    if (!PRE_OCCUPIED.includes(i)) return;
+    el.classList.add(PRE_SOLD.includes(i) ? 'sold' : 'locked');
+  });
+  document.getElementById('ro-bytes').innerHTML = '30 <small>B</small>';
+  document.getElementById('fill-bitmap').style.width = '6%';
+  document.getElementById('fill-rows').style.width = '100%';
+}
+
+if (REDUCE){
+  paintBitmapFinal();
+}
+</script>
+</body>
+</html>

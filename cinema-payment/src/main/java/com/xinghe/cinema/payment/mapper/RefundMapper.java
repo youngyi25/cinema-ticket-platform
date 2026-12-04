@@ -12,4 +12,10 @@ public interface RefundMapper extends BaseMapper<Refund> {
 
     @Select("SELECT * FROM refund WHERE order_no = #{orderNo} ORDER BY id DESC")
     List<Refund> listByOrderNo(String orderNo);
+
+    @Select("SELECT * FROM refund WHERE biz_key = #{bizKey} LIMIT 1")
+    Refund findByBizKey(String bizKey);
+
+    @Select("SELECT * FROM refund ORDER BY id DESC LIMIT #{limit}")
+    List<Refund> listRecent(int limit);
 }

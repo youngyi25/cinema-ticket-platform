@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -22,6 +23,21 @@ public class Movie {
 
     /** 片长（分钟），排片时 end_time = start_time + duration + cleanup_minutes。 */
     private Integer durationMinutes;
+
+    /** 影片类型，如「科幻 / 冒险」。 */
+    private String genre;
+
+    /** 影片语言。 */
+    private String language;
+
+    /** 制片国家或地区。 */
+    private String country;
+
+    /** 展示评分，范围 0-10。 */
+    private BigDecimal rating;
+
+    /** 剧情简介。 */
+    private String synopsis;
 
     private String director;
 

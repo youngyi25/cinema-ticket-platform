@@ -91,9 +91,13 @@ public class OrderChangeTxService {
 
     /** 补款超时回滚。 */
     @Transactional(rollbackFor = Exception.class)
-    public void rollback(ChangeRecord rec) {
-        changeRecordMapper.markPendingStatus(withStatus(rec, ChangeStatus.ROLLBACK.getCode()));
+    public boolean rollback(ChangeRecord rec) {
+        int updated = changeRecordMapper.markPendingStatus(withStatus(rec, ChangeStatus.ROLLBACK.getCode()));
+        if (updated == 0) {
+            return false;
+        }
         rec.setStatus(ChangeStatus.ROLLBACK.getCode());
+        return true;
     }
 
     /**

@@ -1,6 +1,11 @@
 server:
   port: 8080
   servlet:
+    session:
+      timeout: 8h
+      cookie:
+        http-only: true
+        same-site: lax
     encoding:
       charset: UTF-8
       force: true
@@ -10,6 +15,10 @@ spring:
     name: cinema
   profiles:
     active: h2
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   jackson:
     default-property-inclusion: non_null
 
@@ -22,6 +31,8 @@ mybatis-plus:
       id-type: auto
 
 cinema:
+  upload:
+    poster-dir: ${CINEMA_POSTER_DIR:./data/uploads/posters}
   order:
     lock-timeout-minutes: 15
     change-pay-timeout-minutes: 15
@@ -32,6 +43,14 @@ cinema:
     holidays: []
   demo-data:
     enabled: true
+  bootstrap:
+    enabled: true
+    user-username: ${CINEMA_USER_USERNAME:}
+    user-password: ${CINEMA_USER_PASSWORD:}
+    user-phone: ${CINEMA_USER_PHONE:13900000001}
+    admin-username: ${CINEMA_ADMIN_USERNAME:}
+    admin-password: ${CINEMA_ADMIN_PASSWORD:}
+    admin-phone: ${CINEMA_ADMIN_PHONE:13900000002}
 
 logging:
   level:
@@ -73,7 +92,7 @@ spring:
   datasource:
     url: jdbc:mysql://127.0.0.1:3306/cinema?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
     username: ${MYSQL_USER:root}
-    password: ${MYSQL_PASSWORD:root}
+    password: ${MYSQL_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 20

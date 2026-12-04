@@ -1,5 +1,7 @@
 package com.xinghe.cinema.order.mapper;
 
+import com.xinghe.cinema.order.dto.ReconcileDuplicateSale;
+import com.xinghe.cinema.order.entity.Order;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
 
@@ -24,4 +26,16 @@ public interface ReconcileMapper {
     /** 3. 是否有超时未释放（检查任务是否积压）。 */
     @Select("SELECT COUNT(*) FROM `order` WHERE status = 10 AND lock_expire_at < NOW() - INTERVAL '5' MINUTE")
     int countOverdueUnreleased();
+
+    @Select("SELECT session_id AS sessionId, seat_id AS seatId, COUNT(*) AS saleCount " +
+            "FROM ticket GROUP BY session_id, seat_id HAVING COUNT(*) > 1")
+    List<ReconcileDuplicateSale> findDuplicateSales();
+
+    @Select("SELECT o.* FROM `order` o LEFT JOIN ticket t ON t.order_id = o.id " +
+            "WHERE o.status IN (20, 30) AND t.id IS NULL ORDER BY o.id")
+    List<Order> findPaidWithoutTicket();
+
+    @Select("SELECT * FROM `order` WHERE status = 10 AND lock_expire_at < NOW() - INTERVAL '5' MINUTE " +
+            "ORDER BY id")
+    List<Order> findOverdueUnreleased();
 }

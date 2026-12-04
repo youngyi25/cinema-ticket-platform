@@ -1,8 +1,10 @@
 package com.xinghe.cinema.schedule.controller;
 
+import com.xinghe.cinema.common.auth.RequireRole;
 import com.xinghe.cinema.common.result.Result;
 import com.xinghe.cinema.schedule.dto.BatchScheduleRequest;
 import com.xinghe.cinema.schedule.dto.CreateSessionRequest;
+import com.xinghe.cinema.schedule.dto.UpdateSessionRequest;
 import com.xinghe.cinema.schedule.entity.Session;
 import com.xinghe.cinema.schedule.service.SessionService;
 import jakarta.validation.Valid;
@@ -40,8 +42,9 @@ public class SessionController {
     @GetMapping("/list")
     public Result<List<Session>> list(
             @RequestParam Long cinemaId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return Result.ok(sessionService.listByCinema(cinemaId, date));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(defaultValue = "false") boolean availableOnly) {
+        return Result.ok(sessionService.listByCinema(cinemaId, date, availableOnly));
     }
 
     @GetMapping("/by-movie")
@@ -52,17 +55,26 @@ public class SessionController {
     }
 
     @PostMapping
+    @RequireRole("ADMIN")
     public Result<Session> create(@Valid @RequestBody CreateSessionRequest req) {
         return Result.ok(sessionService.create(req));
     }
 
+    @PutMapping("/{id}")
+    @RequireRole("ADMIN")
+    public Result<Session> update(@PathVariable Long id, @Valid @RequestBody UpdateSessionRequest req) {
+        return Result.ok(sessionService.update(id, req));
+    }
+
     /** 批量排片：全成功或全失败。 */
     @PostMapping("/batch")
+    @RequireRole("ADMIN")
     public Result<List<Session>> batch(@Valid @RequestBody BatchScheduleRequest req) {
         return Result.ok(sessionService.createBatch(req));
     }
 
     @PutMapping("/{id}/status")
+    @RequireRole("ADMIN")
     public Result<Void> updateStatus(@PathVariable Long id, @RequestParam Integer status) {
         sessionService.updateStatus(id, status);
         return Result.ok();
