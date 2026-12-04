@@ -135,6 +135,7 @@ cinema/
   cinema-member/    用户、注册登录和会员
   cinema-order/     订单、退票、改签和对账
   scripts/          E2E、并发和浏览器冒烟脚本
+  concurrency-lab/  独立抢座并发实验台，不属于正式业务前端
   showcase/         前端交互原型，不属于正式业务前端
   AGENTS.md         项目约束
   毕设实施规划.md   后续实施与论文计划

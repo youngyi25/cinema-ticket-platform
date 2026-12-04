@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Seat Rush Lab · 并发抢座实验台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23ff7a45'/%3E%3Cpath d='M34 8 16 36h13l-3 20 22-31H34z' fill='%230d1218'/%3E%3C/svg%3E">
   <style>
     :root {
       --bg: #0d1218;
@@ -382,6 +383,12 @@
     .thread-row {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    .seat-count-row {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 5px;
       margin-bottom: 10px;
     }
@@ -900,13 +907,28 @@
               </div>
               <div class="seat-legend">
                 <span><i class="legend-swatch available"></i>可售</span>
-                <span><i class="legend-swatch selected"></i>目标</span>
+                <span><i class="legend-swatch selected"></i>已选</span>
                 <span><i class="legend-swatch locked"></i>已锁</span>
                 <span><i class="legend-swatch sold"></i>已售</span>
               </div>
             </div>
 
             <div class="seat-section">
+              <div class="section-label">
+                <strong>每单争抢座位</strong>
+                <span id="seat-count-label">2 个</span>
+              </div>
+              <div class="seat-count-row" id="seat-count-presets">
+                <button class="thread-preset seat-count-preset" type="button" data-seats="1">1</button>
+                <button class="thread-preset seat-count-preset active" type="button" data-seats="2">2</button>
+                <button class="thread-preset seat-count-preset" type="button" data-seats="3">3</button>
+                <button class="thread-preset seat-count-preset" type="button" data-seats="4">4</button>
+                <button class="thread-preset seat-count-preset" type="button" data-seats="6">6</button>
+              </div>
+              <label class="field">
+                <span>自定义座位数（1–8）</span>
+                <input id="seat-count-input" type="number" min="1" max="8" value="2">
+              </label>
               <div class="section-label">
                 <strong>并发请求数</strong>
                 <span id="thread-count-label">50</span>
@@ -922,7 +944,7 @@
                 <input id="thread-input" type="number" min="2" max="200" value="50">
               </label>
               <div class="target-line">
-                <span>目标座位</span>
+                <span>目标座位组</span>
                 <strong id="target-seat">尚未选择</strong>
               </div>
               <div class="run-actions">
@@ -951,7 +973,7 @@
         <article class="metric">
           <span class="metric-label">成功落库</span>
           <strong class="metric-value teal" id="metric-success">--</strong>
-          <small>同一座位应只有 1 单</small>
+          <small>同一座位组应只有 1 单</small>
         </article>
         <article class="metric">
           <span class="metric-label">被拒请求</span>
@@ -1072,7 +1094,8 @@
         sessions: [],
         sessionId: null,
         seatMap: null,
-        seatId: null,
+        seatIds: [],
+        seatCount: 2,
         threads: 50,
         run: null,
         history: [],
@@ -1125,9 +1148,24 @@
         $("#thread-input").value = numeric;
         $("#thread-count-label").textContent = numeric;
         $("#arena-threads").textContent = numeric;
-        document.querySelectorAll(".thread-preset").forEach((button) => {
+        document.querySelectorAll("#thread-presets .thread-preset").forEach((button) => {
           button.classList.toggle("active", Number(button.dataset.threads) === numeric);
         });
+      }
+
+      function updateSeatCount(value) {
+        const numeric = Math.max(1, Math.min(8, Number(value) || 2));
+        state.seatCount = numeric;
+        $("#seat-count-input").value = numeric;
+        $("#seat-count-label").textContent = `${numeric} 个`;
+        document.querySelectorAll(".seat-count-preset").forEach((button) => {
+          button.classList.toggle("active", Number(button.dataset.seats) === numeric);
+        });
+        if (state.seatMap && !state.busy) {
+          state.seatIds = pickDefaultSeats(state.seatMap, numeric).map((seat) => Number(seat.seatId));
+          renderSeatMap();
+          renderArenaHeader();
+        }
       }
 
       function setLoggedIn(user) {
@@ -1184,7 +1222,7 @@
         state.sessions = [];
         state.sessionId = null;
         state.seatMap = null;
-        state.seatId = null;
+        state.seatIds = [];
         state.run = null;
         state.history = [];
         clearPolling();
@@ -1234,18 +1272,19 @@
         try {
           const payload = await api(`/lab/seatmap?sessionId=${encodeURIComponent(state.sessionId)}`);
           state.seatMap = payload.seatMap;
-          state.seatId = pickDefaultSeat(payload.seatMap);
+          state.seatIds = pickDefaultSeats(payload.seatMap, state.seatCount)
+            .map((seat) => Number(seat.seatId));
           renderSeatMap();
           renderArenaHeader();
         } catch (error) {
           state.seatMap = null;
-          state.seatId = null;
+          state.seatIds = [];
           $("#seat-map-status").textContent = "加载失败";
           $("#seat-map").innerHTML = `<div class="history-empty">${escapeHtml(error.message)}</div>`;
         }
       }
 
-      function pickDefaultSeat(seatMap) {
+      function availableSeats(seatMap) {
         const available = [];
         for (const row of seatMap.rows || []) {
           for (const seat of row.seats || []) {
@@ -1254,15 +1293,51 @@
             }
           }
         }
-        if (!available.length) return null;
+        return available;
+      }
+
+      function pickDefaultSeats(seatMap, count) {
+        const available = availableSeats(seatMap);
+        if (!available.length) return [];
         const centerRow = (Number(seatMap.rowCount) + 1) / 2;
         const centerCol = (Number(seatMap.colCount) + 1) / 2;
-        available.sort((left, right) => (
-          Math.abs(left.rowNo - centerRow) + Math.abs(left.colNo - centerCol) * 1.2
-        ) - (
-          Math.abs(right.rowNo - centerRow) + Math.abs(right.colNo - centerCol) * 1.2
-        ));
-        return available[0].seatId;
+        const centerScore = (seat) => (
+          Math.abs(seat.rowNo - centerRow) + Math.abs(seat.colNo - centerCol) * 1.2
+        );
+        const targetCount = Math.min(count, available.length);
+        const blocks = [];
+        for (const row of seatMap.rows || []) {
+          const seats = (row.seats || [])
+            .filter((seat) => Number(seat.status) === 0)
+            .sort((left, right) => Number(left.colNo) - Number(right.colNo))
+            .map((seat) => ({ ...seat, rowNo: Number(row.rowNo) }));
+          let run = [];
+          const flush = () => {
+            if (run.length >= targetCount) {
+              for (let start = 0; start + targetCount <= run.length; start += 1) {
+                const block = run.slice(start, start + targetCount);
+                blocks.push({
+                  seats: block,
+                  score: Math.min(...block.map(centerScore))
+                });
+              }
+            }
+            run = [];
+          };
+          for (const seat of seats) {
+            if (run.length && Number(seat.colNo) !== Number(run[run.length - 1].colNo) + 1) {
+              flush();
+            }
+            run.push(seat);
+          }
+          flush();
+        }
+        blocks.sort((left, right) => left.score - right.score);
+        if (blocks.length) return blocks[0].seats;
+
+        return available
+          .sort((left, right) => centerScore(left) - centerScore(right))
+          .slice(0, targetCount);
       }
 
       function renderSeatMap() {
@@ -1296,13 +1371,18 @@
             if (status === 1) button.classList.add("locked");
             if (status === 2) button.classList.add("sold");
             if (status === 3) button.classList.add("unavailable");
-            if (Number(seat.seatId) === Number(state.seatId)) button.classList.add("selected");
+            if (state.seatIds.includes(Number(seat.seatId))) button.classList.add("selected");
             button.title = `${row.rowNo}排${col}座 · ${seatStatusText(status)}`;
             button.setAttribute("aria-label", button.title);
             if (status === 0) {
               button.addEventListener("click", () => {
                 if (state.busy) return;
-                state.seatId = Number(seat.seatId);
+                const seatId = Number(seat.seatId);
+                if (state.seatIds.includes(seatId)) {
+                  state.seatIds = state.seatIds.filter((id) => id !== seatId);
+                } else if (state.seatIds.length < state.seatCount) {
+                  state.seatIds = [...state.seatIds, seatId];
+                }
                 renderSeatMap();
                 renderArenaHeader();
               });
@@ -1312,11 +1392,13 @@
           rowEl.append(label, grid);
           container.append(rowEl);
         }
-        const target = findSeat(state.seatId);
-        $("#seat-map-status").textContent = target
-          ? `${target.rowNo}排${target.colNo}座 · ${target.area || "普通"}区`
-          : "无空座";
-        $("#run-button").disabled = state.busy || !target || Number(target.status) !== 0;
+        const targets = findSeats(state.seatIds);
+        $("#seat-map-status").textContent = targets.length
+          ? `已选 ${targets.length} / ${state.seatCount} 个`
+          : `未选择 · 需要 ${state.seatCount} 个`;
+        $("#run-button").disabled = state.busy
+          || targets.length !== state.seatCount
+          || targets.some((seat) => Number(seat.status) !== 0);
       }
 
       function seatStatusText(status) {
@@ -1335,27 +1417,47 @@
         return null;
       }
 
+      function findSeats(seatIds) {
+        return (seatIds || []).map(findSeat).filter(Boolean);
+      }
+
+      function formatSeatLabel(seats) {
+        const ordered = [...seats].sort((left, right) => (
+          Number(left.rowNo) - Number(right.rowNo) || Number(left.colNo) - Number(right.colNo)
+        ));
+        const byRow = new Map();
+        for (const seat of ordered) {
+          const row = Number(seat.rowNo);
+          if (!byRow.has(row)) byRow.set(row, []);
+          byRow.get(row).push(Number(seat.colNo));
+        }
+        return [...byRow.entries()]
+          .map(([row, cols]) => `${row}排${cols.join("、")}座`)
+          .join(" · ");
+      }
+
       function renderArenaHeader() {
         const session = currentSession();
-        const target = findSeat(state.seatId);
+        const targets = findSeats(state.seatIds);
+        const label = formatSeatLabel(targets);
+        const totalPrice = targets.reduce((sum, seat) => sum + Number(seat.price || 0), 0);
         if (!session) {
           $("#arena-title").textContent = "等待选择真实场次";
         } else {
           $("#arena-title").textContent = session.movieName;
         }
-        $("#arena-seat").textContent = target
-          ? `${target.rowNo}排${target.colNo}座`
-          : "未选座";
-        $("#target-seat").textContent = target
-          ? `${target.rowNo}排${target.colNo}座 · ¥${formatNumber(target.price, 2)}`
+        $("#arena-seat").textContent = label || "未选座";
+        $("#target-seat").textContent = label
+          ? `${label} · ¥${formatNumber(totalPrice, 2)}`
           : "尚未选择";
+        $("#target-seat").title = $("#target-seat").textContent;
       }
 
       async function startRun() {
         if (state.busy) return;
-        const target = findSeat(state.seatId);
-        if (!state.sessionId || !target) {
-          $("#run-error").textContent = "请先选择场次和座位";
+        const targets = findSeats(state.seatIds);
+        if (!state.sessionId || targets.length !== state.seatCount) {
+          $("#run-error").textContent = `请先选择 ${state.seatCount} 个座位`;
           return;
         }
         $("#run-error").textContent = "";
@@ -1366,7 +1468,7 @@
             method: "POST",
             body: {
               sessionId: Number(state.sessionId),
-              seatId: Number(target.seatId),
+              seatIds: targets.map((seat) => Number(seat.seatId)),
               threads: state.threads,
               autoReleasePrevious: true
             }
@@ -1446,9 +1548,9 @@
           : "原子锁座拒绝";
 
         $("#arena-threads").textContent = total;
-        $("#arena-seat").textContent = run?.target?.seatLabel || (
-          findSeat(state.seatId) ? `${findSeat(state.seatId).rowNo}排${findSeat(state.seatId).colNo}座` : "未选座"
-        );
+        $("#arena-seat").textContent = run?.target?.seatLabel
+          || formatSeatLabel(findSeats(state.seatIds))
+          || "未选座";
         $("#phase-label").textContent = run?.phase || "等待开始";
         $("#progress-label").textContent = run ? `${completed} / ${run.total}` : "0 / 0";
         $("#progress-fill").style.width = run?.total
@@ -1492,7 +1594,10 @@
         $("#release-button").disabled = !(run?.winner && !run.winnerReleased);
         if (!running) {
           state.busy = false;
-          $("#run-button").disabled = !state.authenticated || !findSeat(state.seatId);
+          const targets = findSeats(state.seatIds);
+          $("#run-button").disabled = !state.authenticated
+            || targets.length !== state.seatCount
+            || targets.some((seat) => Number(seat.status) !== 0);
         }
         if (running) {
           state.busy = true;
@@ -1532,6 +1637,10 @@
             <div class="proof-item">
               <span>座位复查</span>
               <strong class="${proof.seatStatus === 1 ? "good" : "bad"}">${escapeHtml(proof.seatStatusDesc || "--")}</strong>
+            </div>
+            <div class="proof-item">
+              <span>争抢座位数</span>
+              <strong>${escapeHtml(proof.seatCount ?? 1)}</strong>
             </div>
             <div class="proof-item">
               <span>创建时间</span>
@@ -1625,13 +1734,21 @@
           state.sessionId = Number(event.target.value);
           await loadSeatMap();
         });
-        document.querySelectorAll(".thread-preset").forEach((button) => {
+        document.querySelectorAll("#thread-presets .thread-preset").forEach((button) => {
           button.addEventListener("click", () => {
             if (!state.busy) updateThreads(button.dataset.threads);
           });
         });
+        document.querySelectorAll(".seat-count-preset").forEach((button) => {
+          button.addEventListener("click", () => {
+            if (!state.busy) updateSeatCount(button.dataset.seats);
+          });
+        });
         $("#thread-input").addEventListener("change", (event) => {
           if (!state.busy) updateThreads(event.target.value);
+        });
+        $("#seat-count-input").addEventListener("change", (event) => {
+          if (!state.busy) updateSeatCount(event.target.value);
         });
         $("#run-button").addEventListener("click", startRun);
         $("#release-button").addEventListener("click", releaseLast);
@@ -1640,6 +1757,7 @@
       async function boot() {
         bindEvents();
         updateThreads(50);
+        updateSeatCount(2);
         renderHistory([]);
         try {
           const config = await api("/lab/config");

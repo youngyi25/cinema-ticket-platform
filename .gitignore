@@ -16,6 +16,8 @@ build/
 .project
 .classpath
 *.swp
+__pycache__/
+*.py[cod]
 
 # ---- OS ----
 .DS_Store

@@ -4,6 +4,7 @@
 
 - 以远程分支当前提交为 parent 追加一次提交（快进），不会覆盖历史
 - 提交的 tree / message / author / committer 全部取自本地 HEAD，字节级一致
+- 基于远端 tree 只上传发生变化的 blob，网络不稳时自动重试
 - 推送后若远程 SHA 与本地不同（GitHub 侧格式化差异），自动探测并修正本地 HEAD，
   保证本地与远程始终同 SHA，后续 git push 不会撞 non-fast-forward
 """
@@ -12,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -46,13 +48,36 @@ def api(tok: str, method: str, path: str, payload=None, ok_404=False):
                  "Content-Type": "application/json",
                  "User-Agent": "cinema-push-script"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read().decode() or "{}")
-    except urllib.error.HTTPError as e:
-        if ok_404 and e.code == 404:
-            return None
-        raise SystemExit(f"{method} {path} -> {e.code}: {e.read().decode()[:400]}")
+    for attempt in range(1, 6):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            if ok_404 and e.code == 404:
+                return None
+            body = e.read().decode(errors="replace")
+            if e.code in (429, 500, 502, 503, 504) and attempt < 5:
+                wait = min(2 ** attempt, 20)
+                print(
+                    f"{method} {path} -> {e.code}, {wait}s 后重试",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(wait)
+                continue
+            raise SystemExit(f"{method} {path} -> {e.code}: {body[:400]}")
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt < 5:
+                wait = min(2 ** attempt, 20)
+                print(
+                    f"{method} {path} 网络异常，{wait}s 后重试: {e}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(wait)
+                continue
+            raise SystemExit(f"{method} {path} 网络异常: {e}")
+    raise SystemExit(f"{method} {path} 重试次数耗尽")
 
 
 def parse_ident(line: bytes):
@@ -106,31 +131,77 @@ def main():
         ref = api(tok, "GET", f"/repos/{owner}/{repo}/git/ref/heads/{branch}")
         parent = ref["object"]["sha"]
 
-    # 3. 逐文件建 blob
-    entries = []
+    # 3. 以远端 tree 为基线，仅上传本地发生变化的文件
+    entries = {}
     listing = git("ls-tree", "-r", "-z", "HEAD").decode()
     for item in listing.split("\0"):
         if not item:
             continue
         meta, path = item.split("\t", 1)
         mode, _t, sha = meta.split()
-        entries.append((path, mode, sha))
-    print(f"文件数：{len(entries)}  parent：{parent[:7]}")
+        entries[path] = (mode, sha)
+
+    remote_commit = api(tok, "GET", f"/repos/{owner}/{repo}/git/commits/{parent}")
+    remote_tree_sha = remote_commit["tree"]["sha"]
+    remote_tree = api(
+        tok,
+        "GET",
+        f"/repos/{owner}/{repo}/git/trees/{remote_tree_sha}?recursive=1",
+    )
+    remote_entries = {
+        item["path"]: item
+        for item in remote_tree.get("tree", [])
+        if item.get("type") == "blob"
+    }
+    if remote_tree.get("truncated"):
+        print("远端 tree 列表被截断，将回退为完整上传", flush=True)
+        remote_entries = {}
+
+    changed = [
+        (path, mode, sha)
+        for path, (mode, sha) in entries.items()
+        if remote_entries.get(path, {}).get("sha") != sha
+    ]
+    deleted = [
+        (path, item.get("mode", "100644"))
+        for path, item in remote_entries.items()
+        if path not in entries
+    ]
+    print(
+        f"文件数：{len(entries)}  变更：{len(changed)}  删除：{len(deleted)}  "
+        f"parent：{parent[:7]}",
+        flush=True,
+    )
 
     tree_items = []
-    for i, (path, mode, sha) in enumerate(entries, 1):
+    for i, (path, mode, sha) in enumerate(changed, 1):
         blob = api(tok, "POST", f"/repos/{owner}/{repo}/git/blobs", {
             "content": base64.b64encode(git("cat-file", "blob", sha)).decode(),
             "encoding": "base64",
         })
         tree_items.append({"path": path, "mode": "100755" if mode == "100755" else "100644",
                            "type": "blob", "sha": blob["sha"]})
-        if i % 25 == 0 or i == len(entries):
-            print(f"  blob {i}/{len(entries)}")
+        if i % 25 == 0 or i == len(changed):
+            print(f"  blob {i}/{len(changed)}", flush=True)
 
-    remote_tree = api(tok, "POST", f"/repos/{owner}/{repo}/git/trees", {"tree": tree_items})
-    if remote_tree["sha"] != tree:
-        raise SystemExit(f"tree 不一致：local {tree} / remote {remote_tree['sha']}")
+    for path, mode in deleted:
+        tree_items.append({
+            "path": path,
+            "mode": "100755" if mode == "100755" else "100644",
+            "type": "blob",
+            "sha": None,
+        })
+
+    if tree_items:
+        pushed_tree = api(tok, "POST", f"/repos/{owner}/{repo}/git/trees", {
+            "base_tree": remote_tree_sha,
+            "tree": tree_items,
+        })
+        pushed_tree_sha = pushed_tree["sha"]
+    else:
+        pushed_tree_sha = remote_tree_sha
+    if pushed_tree_sha != tree:
+        raise SystemExit(f"tree 不一致：local {tree} / remote {pushed_tree_sha}")
 
     # 4. 建提交（消息原样带上尾换行，与 git 对象格式一致）
     commit = api(tok, "POST", f"/repos/{owner}/{repo}/git/commits", {

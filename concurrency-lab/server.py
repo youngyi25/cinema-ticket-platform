@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import statistics
+import sys
 import threading
 import time
 import urllib.error
@@ -30,6 +31,13 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_BACKEND = os.environ.get("CINEMA_LAB_BACKEND", "http://127.0.0.1:8080")
 DEFAULT_PORT = int(os.environ.get("CINEMA_LAB_PORT", "8099"))
 MAX_REQUESTS = 200
+MAX_SEATS = 8
+
+# pythonw.exe has no console streams; BaseHTTPRequestHandler expects them to exist.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
 class LabError(Exception):
@@ -282,32 +290,68 @@ def _find_seat(seat_map: dict[str, Any], seat_id: int) -> dict[str, Any] | None:
     return None
 
 
-def _previous_unpaid_order(
-    client: BackendClient, session_id: int
-) -> dict[str, Any] | None:
-    response = client.call("GET", "/order/list")
-    if response.get("code") != 0:
+def _find_seats(
+    seat_map: dict[str, Any], seat_ids: list[int]
+) -> list[dict[str, Any]] | None:
+    seats = [_find_seat(seat_map, seat_id) for seat_id in seat_ids]
+    if any(seat is None for seat in seats):
         return None
-    for order in response.get("data") or []:
-        if (
-            int(order.get("sessionId", -1)) == session_id
-            and int(order.get("status", -1)) == 10
-        ):
-            return order
-    return None
+    return [seat for seat in seats if seat is not None]
+
+
+def _normalized_seat_ids(payload: dict[str, Any]) -> list[int]:
+    raw_seat_ids = payload.get("seatIds")
+    if raw_seat_ids is None:
+        raw_seat_ids = [payload.get("seatId")]
+    if not isinstance(raw_seat_ids, list) or not raw_seat_ids:
+        raise LabError("请至少选择一个座位")
+    try:
+        seat_ids = list(dict.fromkeys(int(seat_id) for seat_id in raw_seat_ids))
+    except (TypeError, ValueError) as exc:
+        raise LabError("座位 ID 必须是整数") from exc
+    if not 1 <= len(seat_ids) <= MAX_SEATS:
+        raise LabError(f"每单座位数必须在 1 到 {MAX_SEATS} 之间")
+    return seat_ids
+
+
+def _seat_label(seats: list[dict[str, Any]]) -> str:
+    ordered = sorted(seats, key=lambda seat: (int(seat["rowNo"]), int(seat["colNo"])))
+    by_row: dict[int, list[int]] = {}
+    for seat in ordered:
+        by_row.setdefault(int(seat["rowNo"]), []).append(int(seat["colNo"]))
+    return " · ".join(
+        f"{row_no}排{'、'.join(str(col_no) for col_no in col_nos)}座"
+        for row_no, col_nos in by_row.items()
+    )
 
 
 def _release_winner(client: BackendClient, run: dict[str, Any]) -> bool:
     winner = run.get("winner")
     if not winner or run.get("winnerReleased"):
         return bool(run.get("winnerReleased"))
-    response = client.call("POST", f"/order/{int(winner['id'])}/cancel")
+    order_id = winner.get("orderId")
+    if order_id is None:
+        run["releaseError"] = "实验记录缺少订单 ID"
+        return False
+    response = client.call("POST", f"/order/{int(order_id)}/cancel")
     if response.get("code") == 0:
         run["winnerReleased"] = True
         run["winnerStatus"] = "已取消"
+        _mark_history_released(run.get("runId"), True)
         return True
     run["releaseError"] = response.get("msg", "释放失败")
     return False
+
+
+def _mark_history_released(run_id: str | None, released: bool) -> None:
+    if not run_id:
+        return
+    assert STATE is not None
+    with STATE.lock:
+        for item in STATE.history:
+            if item.get("runId") == run_id:
+                item["winnerReleased"] = released
+                break
 
 
 def _begin_run(payload: dict[str, Any]) -> dict[str, Any]:
@@ -316,10 +360,10 @@ def _begin_run(payload: dict[str, Any]) -> dict[str, Any]:
     client: BackendClient = auth["client"]
     try:
         session_id = int(payload.get("sessionId"))
-        seat_id = int(payload.get("seatId"))
+        seat_ids = _normalized_seat_ids(payload)
         total = int(payload.get("threads", 50))
     except (TypeError, ValueError) as exc:
-        raise LabError("场次、座位和并发数必须是整数") from exc
+        raise LabError("场次和并发数必须是整数") from exc
     if total < 2 or total > MAX_REQUESTS:
         raise LabError(f"并发数必须在 2 到 {MAX_REQUESTS} 之间")
     if not STATE.run_lock.acquire(blocking=False):
@@ -327,11 +371,11 @@ def _begin_run(payload: dict[str, Any]) -> dict[str, Any]:
 
     try:
         seat_map = _seat_map(session_id)
-        target = _find_seat(seat_map, seat_id)
-        if target is None:
+        targets = _find_seats(seat_map, seat_ids)
+        if targets is None:
             raise LabError("目标座位不属于该场次")
-        if int(target["status"]) != 0:
-            raise LabError("目标座位当前不可售，请重新选择")
+        if any(int(seat["status"]) != 0 for seat in targets):
+            raise LabError("目标座位中有座位当前不可售，请重新选择")
 
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
         run = {
@@ -345,11 +389,12 @@ def _begin_run(payload: dict[str, Any]) -> dict[str, Any]:
             "failureCount": 0,
             "target": {
                 "sessionId": session_id,
-                "seatId": seat_id,
-                "seatLabel": f"{target['rowNo']}排{target['colNo']}座",
-                "rowNo": target["rowNo"],
-                "colNo": target["colNo"],
-                "price": target.get("price"),
+                "seatId": seat_ids[0],
+                "seatIds": seat_ids,
+                "seatCount": len(targets),
+                "seatLabel": _seat_label(targets),
+                "seats": targets,
+                "price": sum(float(seat.get("price") or 0) for seat in targets),
             },
             "results": [
                 {
@@ -370,8 +415,22 @@ def _begin_run(payload: dict[str, Any]) -> dict[str, Any]:
             "latency": None,
             "wallTimeMs": None,
             "autoReleasePrevious": bool(payload.get("autoReleasePrevious", True)),
+            "previousWinner": None,
         }
         with STATE.lock:
+            previous = STATE.last_run
+            if (
+                previous
+                and previous.get("winner")
+                and not previous.get("winnerReleased")
+            ):
+                previous_winner = previous["winner"]
+                run["previousWinner"] = {
+                    "runId": previous.get("runId"),
+                    "orderId": previous_winner.get("orderId"),
+                    "orderNo": previous_winner.get("orderNo"),
+                    "requestId": previous_winner.get("requestId"),
+                }
             STATE.last_run = run
     except Exception:
         STATE.run_lock.release()
@@ -396,34 +455,31 @@ def _execute_run(
     try:
         if STATE.last_run is not run:
             return
-        previous_was_released = False
-        if run.get("autoReleasePrevious"):
-            with STATE.lock:
-                previous = None
-                for item in STATE.history:
-                    if item.get("winner") and not item.get("winnerReleased"):
-                        previous = item
-                if previous is None and len(STATE.history) == 0:
-                    previous = None
-            # The full previous run is kept in the last slot before replacement.
-            # A winner left behind by the immediately preceding run is released
-            # here through the order-history check below.
-            del previous_was_released
-            pending = _previous_unpaid_order(client, int(run["target"]["sessionId"]))
-            if pending is not None:
-                run["phase"] = "释放上一轮待支付订单"
-                cancel = client.call("POST", f"/order/{int(pending['id'])}/cancel")
-                if cancel.get("code") != 0:
+        previous_winner = run.get("previousWinner")
+        if (
+            run.get("autoReleasePrevious")
+            and previous_winner
+            and previous_winner.get("orderId") is not None
+        ):
+            run["phase"] = "释放上一轮实验订单"
+            previous_order_id = int(previous_winner["orderId"])
+            cancel = client.call("POST", f"/order/{previous_order_id}/cancel")
+            if cancel.get("code") != 0:
+                detail = client.call("GET", f"/order/{previous_order_id}")
+                previous_status = (detail.get("data") or {}).get("status")
+                if previous_status != 90:
                     raise LabError(
-                        f"上一轮订单释放失败: {cancel.get('msg', '未知错误')}"
+                        "上一轮实验订单释放失败: "
+                        f"{cancel.get('msg', '未知错误')}"
                     )
-                time.sleep(0.08)
+            _mark_history_released(previous_winner.get("runId"), True)
+            time.sleep(0.08)
 
         run["phase"] = "检查座位状态"
         before = _seat_map(int(run["target"]["sessionId"]))
-        target = _find_seat(before, int(run["target"]["seatId"]))
-        if target is None or int(target["status"]) != 0:
-            raise LabError("发令前座位已不可售，请重新选择座位")
+        targets = _find_seats(before, run["target"]["seatIds"])
+        if targets is None or any(int(seat["status"]) != 0 for seat in targets):
+            raise LabError("发令前有目标座位不可售，请重新选择座位")
 
         cookie = client.session_cookie()
         if not cookie:
@@ -445,7 +501,7 @@ def _execute_run(
                     "/order/lock",
                     {
                         "sessionId": int(run["target"]["sessionId"]),
-                        "seatIds": [int(run["target"]["seatId"])],
+                        "seatIds": run["target"]["seatIds"],
                         "requestId": request_id,
                     },
                 )
@@ -488,8 +544,6 @@ def _execute_run(
                     run["successCount"] += 1
                 else:
                     run["failureCount"] += 1
-                    if len(run["failureReasons"]) < 12:
-                        run["failureReasons"].append(result["msg"])
 
         for index in range(total):
             thread = threading.Thread(target=send, args=(index,), daemon=True)
@@ -500,6 +554,8 @@ def _execute_run(
         barrier.wait(timeout=20)
         for thread in workers:
             thread.join(timeout=45)
+        if any(thread.is_alive() for thread in workers):
+            raise LabError("部分并发请求在 45 秒内未结束，请检查后端状态")
 
         wall_ms = round((time.perf_counter() - started_wall) * 1000, 1)
         results = [item for item in run["results"] if item.get("state") != "queued"]
@@ -510,11 +566,6 @@ def _execute_run(
         ]
         winners = [item for item in results if item.get("code") == 0]
         winner = winners[0] if winners else None
-        failure_reasons: dict[str, int] = {}
-        for item in results:
-            if item.get("code") != 0:
-                reason = item.get("msg") or "未知拒绝"
-                failure_reasons[reason] = failure_reasons.get(reason, 0) + 1
 
         run["phase"] = "回读数据库订单"
         db_proof: dict[str, Any] | None = None
@@ -522,7 +573,17 @@ def _execute_run(
             detail_response = client.call("GET", f"/order/{int(winner['orderId'])}")
             detail = detail_response.get("data") or {}
             after = _seat_map(int(run["target"]["sessionId"]))
-            after_seat = _find_seat(after, int(run["target"]["seatId"]))
+            after_seats = _find_seats(after, run["target"]["seatIds"])
+            locked_count = sum(
+                1
+                for seat in after_seats or []
+                if int(seat.get("status", -1)) == 1
+            )
+            all_seats_locked = bool(
+                after_seats
+                and len(after_seats) == len(run["target"]["seatIds"])
+                and locked_count == len(run["target"]["seatIds"])
+            )
             order_list = client.call("GET", "/order/list")
             persisted_matches = 0
             if order_list.get("code") == 0:
@@ -545,12 +606,9 @@ def _execute_run(
                 "statusDesc": detail.get("statusDesc") or "待支付",
                 "createdAt": detail.get("createdAt"),
                 "seatLabels": detail.get("seatLabels"),
-                "seatStatus": after_seat.get("status") if after_seat else None,
-                "seatStatusDesc": (
-                    "已锁"
-                    if after_seat and int(after_seat["status"]) == 1
-                    else "未锁定"
-                ),
+                "seatCount": len(run["target"]["seatIds"]),
+                "seatStatus": 1 if all_seats_locked else 0,
+                "seatStatusDesc": f"{locked_count}/{len(run['target']['seatIds'])} 已锁",
                 "persistedMatches": persisted_matches,
                 "memberId": detail.get("memberId"),
             }
@@ -559,9 +617,7 @@ def _execute_run(
         run["dbProof"] = db_proof
         run["failureReasons"] = [
             {"reason": reason, "count": count}
-            for reason, count in sorted(
-                failure_reasons.items(), key=lambda item: item[1], reverse=True
-            )
+            for reason, count in _failure_reason_counts(results)
         ]
         run["latency"] = _latency_summary(latencies)
         run["wallTimeMs"] = wall_ms
@@ -580,6 +636,7 @@ def _execute_run(
             "winnerCount": len(winners),
             "databaseRecords": db_proof.get("persistedMatches") if db_proof else 0,
             "seatLocked": bool(db_proof and db_proof.get("seatStatus") == 1),
+            "seatCount": len(run["target"]["seatIds"]),
         }
         _append_history(run)
     except Exception as exc:
@@ -588,6 +645,10 @@ def _execute_run(
         run["finishedAt"] = datetime.now().isoformat(timespec="seconds")
         run["error"] = str(exc)
         run["pass"] = False
+        run["failureReasons"] = [
+            {"reason": reason, "count": count}
+            for reason, count in _failure_reason_counts(run.get("results") or [])
+        ]
         _append_history(run)
     finally:
         STATE.run_lock.release()
@@ -605,6 +666,17 @@ def _latency_summary(values: list[float]) -> dict[str, float] | None:
         "maxMs": round(max(values), 1),
         "avgMs": round(statistics.fmean(values), 1),
     }
+
+
+def _failure_reason_counts(
+    results: list[dict[str, Any]],
+) -> list[tuple[str, int]]:
+    counts: dict[str, int] = {}
+    for item in results:
+        if item.get("code") != 0:
+            reason = item.get("msg") or "未知拒绝"
+            counts[reason] = counts.get(reason, 0) + 1
+    return sorted(counts.items(), key=lambda item: item[1], reverse=True)
 
 
 def _append_history(run: dict[str, Any]) -> None:
